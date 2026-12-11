@@ -39,6 +39,7 @@ export function validateImport(text) {
     const validDayKey = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
     const validTime = (value) => value === "" || (typeof value === "string" &&
       /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
+    const validDifficulty = (value) => ["gentle", "standard", "hardcore"].includes(value);
     const validQuest = (entry) => entry && typeof entry.id === "string" &&
       typeof entry.title === "string" && Number.isFinite(entry.xp) &&
       Number.isFinite(entry.gold) && ["core", "bonus"].includes(entry.kind) &&
@@ -78,6 +79,27 @@ export function validateImport(text) {
       !parsed.reviews.every((entry) => entry && typeof entry.week === "string") ||
       !parsed.settings || typeof parsed.settings !== "object" ||
       (version >= 3 && typeof parsed.settings.helpHintSeen !== "boolean") ||
+      (version >= 5 && (!parsed.settings.weeklyPlan || typeof parsed.settings.weeklyPlan.week !== "string" ||
+        (parsed.settings.weeklyPlan.week !== "" && !validDayKey(parsed.settings.weeklyPlan.week)) ||
+        !Array.isArray(parsed.settings.weeklyPlan.focusMissionIds) ||
+        parsed.settings.weeklyPlan.focusMissionIds.length > 3 ||
+        !parsed.settings.weeklyPlan.focusMissionIds.every((id) => typeof id === "string") ||
+        parsed.goals.some((goal) => !Number.isFinite(goal.hoursPerDay) || goal.hoursPerDay < 0.5 || goal.hoursPerDay > 24 ||
+          !validDayKey(goal.createdDate)))) ||
+      (version >= 6 && (!validDifficulty(parsed.settings.difficulty) ||
+        typeof parsed.settings.comebackPending !== "boolean" ||
+        !Number.isFinite(parsed.settings.streakBeforeMissed) || parsed.settings.streakBeforeMissed < 0 ||
+        !(parsed.settings.lastMissedCheckedDate === null || validDayKey(parsed.settings.lastMissedCheckedDate)) ||
+        !Array.isArray(parsed.settings.restShieldWeeks) ||
+        !parsed.settings.restShieldWeeks.every(validDayKey) ||
+        !(parsed.settings.pendingPenalty === null || (parsed.settings.pendingPenalty &&
+          Number.isFinite(parsed.settings.pendingPenalty.amount) && parsed.settings.pendingPenalty.amount >= 0 &&
+          Number.isFinite(parsed.settings.pendingPenalty.missedDays) && parsed.settings.pendingPenalty.missedDays >= 0 &&
+          typeof parsed.settings.pendingPenalty.resetStreak === "boolean" &&
+          validDifficulty(parsed.settings.pendingPenalty.difficulty) &&
+          validDayKey(parsed.settings.pendingPenalty.date))))) ||
+      (version >= 7 && ["soundEnabled", "installPromptDismissed", "installed"].some((key) =>
+        typeof parsed.settings[key] !== "boolean")) ||
       (parsed.settings.lastRolledDate !== null && !validDayKey(parsed.settings.lastRolledDate)) ||
       (parsed.settings.lastActiveDate !== null && !validDayKey(parsed.settings.lastActiveDate)) ||
       (parsed.settings.lastBackupAt !== null &&

@@ -1,6 +1,7 @@
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 7;
 export const DAILY_PENALTY = 5;
 export const PENALTY_CAP = 50;
+export const DIFFICULTIES = ["gentle", "standard", "hardcore"];
 
 export const STAT_GUIDE = {
   strength: { label: "Strength", icon: "💪", meaning: "Physical effort", raises: "Strength missions like training, movement, and physical practice." },
@@ -125,6 +126,12 @@ export function daysBetween(fromKey, toKey) {
   return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
 }
 
+function dateKeyOffset(dayKey, offset) {
+  const [year, month, day] = dayKey.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + offset));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+}
+
 export function weekKey(dayKey) {
   const [year, month, day] = dayKey.split("-").map(Number);
   const date = new Date(year, month - 1, day, 12);
@@ -146,6 +153,41 @@ export function compareMissionSchedule(a, b) {
     Number(a.kind === "bonus") - Number(b.kind === "bonus");
 }
 
+export function goalPlan(totalUnits, deadline, today = businessDayKey()) {
+  const total = Math.max(1, Number(totalUnits) || 1);
+  const daysRemaining = Math.max(0, daysBetween(today, deadline));
+  const weeksRemaining = Math.max(1, Math.ceil(daysRemaining / 7));
+  return {
+    totalUnits: total,
+    daysRemaining,
+    weeksRemaining,
+    weeklyTarget: Math.ceil(total / weeksRemaining),
+    dailyTarget: Math.ceil(total / Math.max(1, daysRemaining)),
+    finishDate: deadline,
+  };
+}
+
+export function goalPace(goal, today = businessDayKey()) {
+  const plan = goalPlan(goal.totalUnits, goal.deadline, today);
+  const completedUnits = (goal.units || []).reduce((total, unit) =>
+    total + (unit.done ? Math.max(1, Number(unit.units) || 1) : 0), 0);
+  const remainingUnits = Math.max(0, plan.totalUnits - completedUnits);
+  const weeklyTarget = Math.ceil(remainingUnits / plan.weeksRemaining);
+  const dailyTarget = Math.ceil(remainingUnits / Math.max(1, plan.daysRemaining));
+  const startDate = goal.createdDate || today;
+  const totalDays = Math.max(1, daysBetween(startDate, goal.deadline));
+  const elapsedDays = Math.min(totalDays, Math.max(0, daysBetween(startDate, today)));
+  const expectedCompleted = Math.round(plan.totalUnits * elapsedDays / totalDays);
+  const status = remainingUnits === 0
+    ? (plan.daysRemaining > 0 ? "Ahead" : "On track")
+    : plan.daysRemaining === 0
+      ? "Behind"
+      : completedUnits > expectedCompleted
+        ? "Ahead"
+        : completedUnits === expectedCompleted ? "On track" : "Behind";
+  return { ...plan, completedUnits, remainingUnits, weeklyTarget, dailyTarget, status };
+}
+
 export function migrate(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("Backup must be a JSON object.");
@@ -161,6 +203,15 @@ export function migrate(input) {
   migrated.profile.lifeArea = typeof migrated.profile.lifeArea === "string" ? migrated.profile.lifeArea : "";
   if (typeof migrated.onboardingComplete !== "boolean") migrated.onboardingComplete = Boolean(migrated.profile.name);
   if (!Array.isArray(migrated.goals)) migrated.goals = [];
+  for (const goal of migrated.goals) {
+    if (!goal || typeof goal !== "object") continue;
+    goal.hoursPerDay = Math.min(24, Math.max(0.5, Number(goal.hoursPerDay) || Number(migrated.profile?.hoursPerDay) || 1));
+    if (typeof goal.createdDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(goal.createdDate)) {
+      goal.createdDate = typeof goal.createdAt === "string" && /^\d{4}-\d{2}-\d{2}/.test(goal.createdAt)
+        ? goal.createdAt.slice(0, 10)
+        : businessDayKey();
+    }
+  }
   if (!Array.isArray(migrated.quests)) migrated.quests = [];
   for (const quest of migrated.quests) {
     if (!quest || typeof quest !== "object") continue;
@@ -185,12 +236,44 @@ export function migrate(input) {
   migrated.setupComplete = typeof migrated.setupComplete === "boolean" ? migrated.setupComplete : Boolean(migrated.onboardingComplete);
   migrated.introComplete = typeof migrated.introComplete === "boolean" ? migrated.introComplete : Boolean(migrated.onboardingComplete);
   migrated.settings = {
-    lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastTimezone: null, missedDaysCharged: 0,
+    lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastMissedCheckedDate: null, lastTimezone: null, missedDaysCharged: 0,
     bossTarget: 10, bossClaims: [], helpHintSeen: false,
+    weeklyPlan: { week: "", focusMissionIds: [] },
+    difficulty: "standard", pendingPenalty: null, comebackPending: false,
+    streakBeforeMissed: 0, restShieldWeeks: [], soundEnabled: false,
+    installPromptDismissed: false, installed: false,
     ...(migrated.settings && typeof migrated.settings === "object" ? migrated.settings : {}),
   };
   if (!Array.isArray(migrated.settings.bossClaims)) migrated.settings.bossClaims = [];
   if (typeof migrated.settings.helpHintSeen !== "boolean") migrated.settings.helpHintSeen = false;
+  if (!DIFFICULTIES.includes(migrated.settings.difficulty)) migrated.settings.difficulty = "standard";
+  if (typeof migrated.settings.comebackPending !== "boolean") migrated.settings.comebackPending = false;
+  for (const key of ["soundEnabled", "installPromptDismissed", "installed"]) {
+    if (typeof migrated.settings[key] !== "boolean") migrated.settings[key] = false;
+  }
+  migrated.settings.streakBeforeMissed = Math.max(0, Number(migrated.settings.streakBeforeMissed) || 0);
+  migrated.settings.restShieldWeeks = Array.isArray(migrated.settings.restShieldWeeks)
+    ? [...new Set(migrated.settings.restShieldWeeks.filter((value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)))].slice(-520)
+    : [];
+  if (typeof migrated.settings.lastMissedCheckedDate !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(migrated.settings.lastMissedCheckedDate)) {
+    migrated.settings.lastMissedCheckedDate = null;
+  }
+  const pendingPenalty = migrated.settings.pendingPenalty;
+  migrated.settings.pendingPenalty = pendingPenalty && Number.isFinite(pendingPenalty.amount) && pendingPenalty.amount >= 0
+    ? {
+      amount: pendingPenalty.amount,
+      missedDays: Math.max(0, Number(pendingPenalty.missedDays) || 0),
+      resetStreak: Boolean(pendingPenalty.resetStreak),
+      difficulty: DIFFICULTIES.includes(pendingPenalty.difficulty) ? pendingPenalty.difficulty : migrated.settings.difficulty,
+      date: typeof pendingPenalty.date === "string" ? pendingPenalty.date : businessDayKey(),
+    }
+    : null;
+  const weeklyPlan = migrated.settings.weeklyPlan;
+  migrated.settings.weeklyPlan = {
+    week: typeof weeklyPlan?.week === "string" ? weeklyPlan.week : "",
+    focusMissionIds: Array.isArray(weeklyPlan?.focusMissionIds) ? weeklyPlan.focusMissionIds.filter((value) => typeof value === "string").slice(0, 3) : [],
+  };
   return migrated;
 }
 
@@ -208,7 +291,7 @@ export function createInitialState() {
     days: [],
     log: [],
     reviews: [],
-    settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastTimezone: null, missedDaysCharged: 0, helpHintSeen: false },
+    settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastMissedCheckedDate: null, missedDaysCharged: 0, helpHintSeen: false, bossTarget: 10, bossClaims: [], weeklyPlan: { week: "", focusMissionIds: [] }, difficulty: "standard", pendingPenalty: null, comebackPending: false, streakBeforeMissed: 0, restShieldWeeks: [], soundEnabled: false, installPromptDismissed: false, installed: false },
     onboardingComplete: false,
     setupComplete: false,
     introComplete: false,
@@ -219,35 +302,83 @@ export function rollover(state, today = businessDayKey()) {
   const last = state.settings.lastRolledDate;
   if (!last) {
     state.settings.lastRolledDate = today;
-    return { missedDays: 0, penalty: 0 };
+    state.settings.lastMissedCheckedDate ||= state.settings.lastActiveDate || dateKeyOffset(today, -1);
+    return { missedDays: 0, shieldedDays: 0, penalty: 0 };
   }
   const missedDays = Math.max(0, daysBetween(last, today));
-  if (!missedDays) return { missedDays: 0, penalty: 0 };
+  if (!missedDays) return { missedDays: 0, shieldedDays: 0, penalty: 0 };
 
-  const activeDate = state.settings.lastActiveDate || last;
-  const missedTotal = Math.max(0, daysBetween(activeDate, today) - 1);
+  const missedEnd = dateKeyOffset(today, -1);
+  const missedStart = state.settings.lastMissedCheckedDate || state.settings.lastActiveDate || dateKeyOffset(last, -1);
+  const missedTotal = Math.max(0, daysBetween(missedStart, missedEnd));
+  const difficulty = DIFFICULTIES.includes(state.settings.difficulty) ? state.settings.difficulty : "standard";
+  const penaltyPerDay = difficulty === "hardcore" ? DAILY_PENALTY * 2 : DAILY_PENALTY;
+  const penaltyCap = difficulty === "hardcore" ? PENALTY_CAP * 2 : PENALTY_CAP;
+  const shieldWeeks = new Set(state.settings.restShieldWeeks || []);
+  const cursor = new Date(`${missedStart}T12:00:00`);
+  let shieldedDays = 0;
+  let unshieldedMissed = 0;
+  for (let index = 0; index < missedTotal; index += 1) {
+    cursor.setDate(cursor.getDate() + 1);
+    const dayKey = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}-${String(cursor.getDate()).padStart(2, "0")}`;
+    const missedWeek = weekKey(dayKey);
+    if (!shieldWeeks.has(missedWeek)) {
+      shieldWeeks.add(missedWeek);
+      shieldedDays += 1;
+    } else {
+      unshieldedMissed += 1;
+    }
+  }
+  state.settings.restShieldWeeks = [...shieldWeeks].slice(-520);
+  state.settings.lastMissedCheckedDate = missedEnd;
   const alreadyCharged = Math.max(0, Number(state.settings.missedDaysCharged) || 0);
-  const chargeableMissed = Math.min(missedTotal, PENALTY_CAP / DAILY_PENALTY);
+  const chargeableMissed = Math.min(alreadyCharged + unshieldedMissed, penaltyCap / penaltyPerDay);
   const newMissed = Math.max(0, chargeableMissed - alreadyCharged);
-  const penalty = Math.min(newMissed * DAILY_PENALTY, PENALTY_CAP);
-  state.xp = Math.max(0, state.xp - penalty);
-  state.streak = missedTotal <= 1 ? state.streak : 0;
+  const penalty = difficulty === "gentle" ? 0 : Math.min(newMissed * penaltyPerDay, penaltyCap);
+  const previousStreak = Number(state.streak) || 0;
+  const totalUnshielded = alreadyCharged + unshieldedMissed;
+  if ((totalUnshielded > 1 || (difficulty === "gentle" && missedTotal > 0)) && !state.settings.comebackPending) {
+    state.settings.streakBeforeMissed = previousStreak;
+    state.settings.comebackPending = true;
+  }
+  state.streak = totalUnshielded <= 1 ? state.streak : 0;
   state.settings.missedDaysCharged = chargeableMissed;
   for (const quest of state.quests) {
     quest.done = false;
     delete quest.lastReward;
   }
   state.settings.lastRolledDate = today;
-  if (newMissed) {
-    state.log.unshift({
-      id: `rollover-${today}`,
+  if (penalty > 0) {
+    const previousPenalty = state.settings.pendingPenalty;
+    state.settings.pendingPenalty = {
+      amount: (Number(previousPenalty?.amount) || 0) + penalty,
+      missedDays: (Number(previousPenalty?.missedDays) || 0) + newMissed,
+      resetStreak: Boolean(previousPenalty?.resetStreak) || unshieldedMissed > 1,
+      difficulty,
       date: today,
-      type: "penalty",
-      text: `${newMissed} missed day${newMissed === 1 ? "" : "s"} — ${penalty} XP penalty`,
-      xp: -penalty,
-    });
+    };
   }
-  return { missedDays: newMissed, penalty };
+  return { missedDays: newMissed, shieldedDays, penalty };
+}
+
+export function applyPendingPenalty(state) {
+  const pending = state.settings.pendingPenalty;
+  if (!pending) return { applied: 0, requested: 0, missedDays: 0 };
+  const applied = Math.min(Math.max(0, Number(state.xp) || 0), pending.amount);
+  state.xp = Math.max(0, state.xp - applied);
+  state.settings.pendingPenalty = null;
+  return { applied, requested: pending.amount, missedDays: pending.missedDays };
+}
+
+export function completeComeback(state, today = businessDayKey()) {
+  if (!state.settings.comebackPending) return false;
+  state.streak = Math.max(1, Number(state.settings.streakBeforeMissed) || 0, Number(state.streak) || 0);
+  state.settings.comebackPending = false;
+  state.settings.streakBeforeMissed = 0;
+  state.settings.lastActiveDate = today;
+  state.settings.lastMissedCheckedDate = today;
+  state.settings.missedDaysCharged = 0;
+  return true;
 }
 
 export function questReward(quest, streak) {
@@ -265,6 +396,7 @@ export function applyQuestReward(state, quest) {
   state.gold += reward.gold;
   state.stats[reward.stat] = (state.stats[reward.stat] || 0) + reward.xp;
   state.settings.lastActiveDate = businessDayKey();
+  state.settings.lastMissedCheckedDate = state.settings.lastActiveDate;
   state.settings.missedDaysCharged = 0;
   return reward;
 }

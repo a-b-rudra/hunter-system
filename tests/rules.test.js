@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  applyQuestReward, businessDayKey, createInitialState, daysBetween, levelFromXp,
-  compareMissionSchedule, guessMissionStat, migrate, missionAppliesOnDay, MISSION_PRESETS, rankForLevel, rollover, streakMultiplier, undoQuestReward, weekKey,
+  applyPendingPenalty, applyQuestReward, businessDayKey, completeComeback, createInitialState, daysBetween, levelFromXp,
+  compareMissionSchedule, goalPace, goalPlan, guessMissionStat, migrate, missionAppliesOnDay, MISSION_PRESETS, rankForLevel, rollover, SCHEMA_VERSION, streakMultiplier, undoQuestReward, weekKey,
 } from "../js/rules.js";
 import { validateImport } from "../js/state.js";
 import { splitGoal } from "../js/chunker.js";
@@ -22,18 +22,21 @@ test("streak multiplier is bounded and linear before its cap", () => {
   assert.equal(streakMultiplier(100), 1.35);
 });
 
-test("rollover applies a 5 XP penalty for one, three and ten fully missed days", () => {
-  for (const [gap, expected] of [[1, 5], [3, 15], [10, 50]]) {
+test("rollover defers penalties and applies the weekly shield before charging missed days", () => {
+  for (const [gap, expectedPenalty, expectedMissed] of [[1, 0, 0], [3, 10, 2], [10, 40, 8]]) {
     const state = createInitialState();
     state.xp = 200;
     state.streak = 4;
     state.settings.lastRolledDate = "2026-01-01";
     state.settings.lastActiveDate = "2026-01-01";
     const result = rollover(state, `2026-01-${String(gap + 2).padStart(2, "0")}`);
-    assert.equal(result.missedDays, gap);
-    assert.equal(result.penalty, expected);
-    assert.equal(state.xp, 200 - expected);
-    assert.equal(state.streak, gap === 1 ? 4 : 0);
+    const shieldedGap = gap === 1 ? 1 : gap === 3 ? 1 : 2;
+    assert.equal(result.shieldedDays, shieldedGap);
+    assert.equal(result.penalty, expectedPenalty);
+    assert.equal(result.missedDays, expectedMissed);
+    assert.equal(state.xp, 200);
+    assert.equal(state.settings.pendingPenalty?.amount || 0, expectedPenalty);
+    assert.equal(state.streak, gap <= 2 ? 4 : 0);
   }
 });
 
@@ -42,10 +45,12 @@ test("daily rollover charges only newly missed days", () => {
   state.xp = 100;
   state.settings.lastActiveDate = "2026-01-01";
   state.settings.lastRolledDate = "2026-01-01";
-  assert.deepEqual(rollover(state, "2026-01-02"), { missedDays: 0, penalty: 0 });
-  assert.deepEqual(rollover(state, "2026-01-03"), { missedDays: 1, penalty: 5 });
-  assert.deepEqual(rollover(state, "2026-01-04"), { missedDays: 1, penalty: 5 });
-  assert.equal(state.xp, 90);
+  assert.deepEqual(rollover(state, "2026-01-02"), { missedDays: 0, shieldedDays: 0, penalty: 0 });
+  assert.deepEqual(rollover(state, "2026-01-03"), { missedDays: 0, shieldedDays: 1, penalty: 0 });
+  assert.deepEqual(rollover(state, "2026-01-04"), { missedDays: 1, shieldedDays: 0, penalty: 5 });
+  assert.equal(state.xp, 100);
+  assert.equal(applyPendingPenalty(state).applied, 5);
+  assert.equal(state.xp, 95);
 });
 
 test("daily rollover enforces a 50 XP cap across the full missed streak", () => {
@@ -57,8 +62,10 @@ test("daily rollover enforces a 50 XP cap across the full missed streak", () => 
   for (let day = 2; day <= 14; day += 1) {
     charged += rollover(state, `2026-01-${String(day).padStart(2, "0")}`).penalty;
   }
-  assert.equal(charged, 50);
-  assert.equal(state.xp, 50);
+  assert.equal(charged, 45);
+  assert.equal(state.settings.pendingPenalty.amount, 45);
+  applyPendingPenalty(state);
+  assert.equal(state.xp, 55);
 });
 
 test("penalty is capped and cannot make XP negative", () => {
@@ -68,7 +75,39 @@ test("penalty is capped and cannot make XP negative", () => {
   state.settings.lastActiveDate = "2026-01-01";
   const result = rollover(state, "2026-03-01");
   assert.equal(result.penalty, 50);
+  assert.equal(state.xp, 3);
+  assert.equal(applyPendingPenalty(state).applied, 3);
   assert.equal(state.xp, 0);
+});
+
+test("gentle mode avoids XP loss and offers streak recovery after a missed day", () => {
+  const state = createInitialState();
+  state.xp = 80;
+  state.streak = 6;
+  state.settings.difficulty = "gentle";
+  state.settings.lastRolledDate = "2026-01-01";
+  state.settings.lastActiveDate = "2026-01-01";
+  const result = rollover(state, "2026-01-03");
+  assert.equal(result.penalty, 0);
+  assert.equal(state.settings.pendingPenalty, null);
+  assert.equal(state.settings.comebackPending, true);
+  assert.equal(state.xp, 80);
+  assert.equal(completeComeback(state, "2026-01-03"), true);
+  assert.equal(state.streak, 6);
+  assert.equal(state.settings.comebackPending, false);
+  assert.equal(completeComeback(state, "2026-01-03"), false);
+});
+
+test("hardcore mode doubles daily penalties and caps the pending total at 100 XP", () => {
+  const state = createInitialState();
+  state.xp = 200;
+  state.settings.difficulty = "hardcore";
+  state.settings.lastRolledDate = "2026-01-01";
+  state.settings.lastActiveDate = "2026-01-01";
+  rollover(state, "2026-03-01");
+  assert.equal(state.settings.pendingPenalty.amount, 100);
+  assert.equal(applyPendingPenalty(state).applied, 100);
+  assert.equal(state.xp, 100);
 });
 
 test("quest undo reverses XP, gold and stat rewards", () => {
@@ -89,7 +128,7 @@ test("week key uses Monday and handles a Sunday/Monday boundary", () => {
 
 test("migration upgrades a legacy document and rejects future schemas", () => {
   const state = migrate({ xp: 10 });
-  assert.equal(state.schemaVersion, 4);
+  assert.equal(state.schemaVersion, 7);
   assert.deepEqual(state.profile, { name: "", dreams: "", hoursPerDay: 1, lifeArea: "" });
   assert.throws(() => migrate({ schemaVersion: 999 }), /newer app version/);
 });
@@ -104,15 +143,20 @@ test("schema migration preserves saved progress and skips first-run setup for ex
   saved.xp = 145;
   saved.gold = 12;
   saved.quests = [{ id: "saved-quest", title: "Read", xp: 20, done: true }];
+  saved.goals = [{ id: "legacy-goal", title: "Finish course", deadline: "2026-06-30", totalUnits: 8, units: [], createdAt: "2026-06-01T12:00:00.000Z" }];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 4);
+  assert.equal(upgraded.schemaVersion, 7);
   assert.equal(upgraded.setupComplete, true);
   assert.equal(upgraded.introComplete, true);
   assert.equal(upgraded.profile.lifeArea, "");
   assert.equal(upgraded.profile.name, "Aria");
   assert.equal(upgraded.xp, 145);
   assert.equal(upgraded.gold, 12);
-  assert.deepEqual(upgraded.quests, saved.quests);
+  assert.equal(upgraded.quests[0].done, true);
+  assert.equal(upgraded.quests[0].repeatDays.length, 0);
+  assert.equal(upgraded.goals[0].hoursPerDay, 2);
+  assert.equal(upgraded.goals[0].createdDate, "2026-06-01");
+  assert.deepEqual(upgraded.settings.weeklyPlan.focusMissionIds, []);
 });
 
 test("each first-run focus preset provides three editable starter missions", () => {
@@ -148,12 +192,34 @@ test("schema migration adds mission schedule and archive defaults without changi
   saved.schemaVersion = 3;
   saved.quests = [{ id: "saved", title: "Read", xp: 20, gold: 5, stat: "intelligence", kind: "core", done: true, time: "25:00" }];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 4);
+  assert.equal(upgraded.schemaVersion, 7);
   assert.equal(upgraded.quests[0].done, true);
   assert.equal(upgraded.quests[0].time, "");
   assert.deepEqual(upgraded.quests[0].repeatDays, []);
   assert.equal(upgraded.quests[0].archived, false);
   assert.equal(upgraded.quests[0].skippedDate, "");
+});
+
+test("schema migration preserves recovery settings and defaults new feedback preferences", () => {
+  const saved = createInitialState();
+  saved.schemaVersion = 5;
+  saved.xp = 65;
+  saved.streak = 4;
+  saved.settings.difficulty = "hardcore";
+  saved.settings.pendingPenalty = { amount: 40, missedDays: 2, resetStreak: true, difficulty: "hardcore", date: "2026-06-08" };
+  saved.settings.comebackPending = true;
+  saved.settings.streakBeforeMissed = 4;
+  saved.settings.restShieldWeeks = ["2026-06-01", "invalid"];
+  const upgraded = migrate(saved);
+  assert.equal(upgraded.schemaVersion, 7);
+  assert.equal(upgraded.xp, 65);
+  assert.equal(upgraded.settings.difficulty, "hardcore");
+  assert.equal(upgraded.settings.pendingPenalty.amount, 40);
+  assert.equal(upgraded.settings.comebackPending, true);
+  assert.equal(upgraded.settings.streakBeforeMissed, 4);
+  assert.deepEqual(upgraded.settings.restShieldWeeks, ["2026-06-01"]);
+  assert.equal(upgraded.settings.soundEnabled, false);
+  assert.equal(upgraded.settings.installPromptDismissed, false);
 });
 
 test("business-day key rolls over at 4 AM local time", () => {
@@ -166,13 +232,31 @@ test("day distance uses calendar dates rather than fixed local milliseconds", ()
 });
 
 test("import validation accepts current and migratable backups, rejects invalid JSON shapes", () => {
-  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 4);
+  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 7);
   assert.equal(validateImport(JSON.stringify({ xp: 10 })).xp, 10);
   assert.throws(() => validateImport('{"schemaVersion":1}'), /valid Hunter System backup/);
   assert.throws(() => validateImport("[]"), /JSON object/);
   const invalidTime = createInitialState();
   invalidTime.quests = [{ id: "bad-time", title: "Study", xp: 20, gold: 5, stat: "intelligence", kind: "core", time: "25:00", repeatDays: [], archived: false, skippedDate: "" }];
   assert.throws(() => validateImport(JSON.stringify(invalidTime)), /valid Hunter System backup/);
+});
+
+test("JSON export and import round-trip current progress and preferences", () => {
+  const saved = createInitialState();
+  saved.schemaVersion = SCHEMA_VERSION;
+  saved.profile.name = "Aria";
+  saved.xp = 245;
+  saved.quests = [{ id: "mission-1", title: "Read a chapter", xp: 20, gold: 5, stat: "intelligence", kind: "core", done: true, description: "", time: "", repeatDays: [], archived: false, skippedDate: "" }];
+  saved.settings.soundEnabled = true;
+  saved.settings.difficulty = "gentle";
+  saved.settings.lastBackupAt = "2026-06-08T09:00:00.000Z";
+  const restored = validateImport(JSON.stringify(saved));
+  assert.equal(restored.profile.name, "Aria");
+  assert.equal(restored.xp, 245);
+  assert.equal(restored.quests[0].done, true);
+  assert.equal(restored.settings.soundEnabled, true);
+  assert.equal(restored.settings.difficulty, "gentle");
+  assert.equal(restored.settings.lastBackupAt, saved.settings.lastBackupAt);
 });
 
 test("goal chunking paces total units across the weeks until deadline", () => {
@@ -185,4 +269,28 @@ test("goal chunking paces total units across the weeks until deadline", () => {
   assert.equal(milestones.length, 4);
   assert.deepEqual(milestones.map((unit) => unit.units), [3, 3, 3, 3]);
   assert.equal(milestones[0].xp, 30);
+});
+
+test("goal planning derives weekly and daily targets from its deadline", () => {
+  assert.deepEqual(goalPlan(16, "2026-06-29", "2026-06-01"), {
+    totalUnits: 16,
+    daysRemaining: 28,
+    weeksRemaining: 4,
+    weeklyTarget: 4,
+    dailyTarget: 1,
+    finishDate: "2026-06-29",
+  });
+});
+
+test("goal pace reports ahead, on-track and behind progress against elapsed time", () => {
+  const makeGoal = (count) => ({
+    totalUnits: 12,
+    createdDate: "2026-06-01",
+    deadline: "2026-06-29",
+    units: Array.from({ length: 12 }, (_, index) => ({ units: 1, done: index < count })),
+  });
+  assert.equal(goalPace(makeGoal(8), "2026-06-15").status, "Ahead");
+  assert.equal(goalPace(makeGoal(6), "2026-06-15").status, "On track");
+  assert.equal(goalPace(makeGoal(3), "2026-06-15").status, "Behind");
+  assert.equal(goalPace(makeGoal(6), "2026-06-15").weeklyTarget, 3);
 });

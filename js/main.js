@@ -1,4 +1,4 @@
-import { applyQuestReward, businessDayKey, createInitialState, daysBetween, guessMissionStat, MISSION_PRESETS, rollover, SCHEMA_VERSION, STAT_GUIDE, undoQuestReward, weekKey } from "./rules.js";
+import { applyPendingPenalty, applyQuestReward, businessDayKey, completeComeback, createInitialState, daysBetween, goalPlan, guessMissionStat, levelFromXp, MISSION_PRESETS, rollover, SCHEMA_VERSION, STAT_GUIDE, undoQuestReward, weekKey } from "./rules.js";
 import { loadState, saveState, STORAGE_KEY, validateImport } from "./state.js";
 import { splitGoal } from "./chunker.js";
 import { escapeHtml, render } from "./views.js";
@@ -14,9 +14,11 @@ let storageInfo = "Storage estimate unavailable";
 let introStep = 0;
 let introVisible = false;
 let selectedLifeArea = "career";
+let selectedDifficulty = "standard";
 let setupNameDraft = "";
 let missionPressTimer;
 let missionPressPoint;
+let deferredInstallPrompt = null;
 
 const id = () => globalThis.crypto?.randomUUID?.() || `hs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const today = () => businessDayKey();
@@ -25,6 +27,20 @@ const clone = (value) => structuredClone(value);
 function persist() {
   state.schemaVersion = SCHEMA_VERSION;
   state = saveState(state);
+}
+
+function initInstallPrompt() {
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    renderApp();
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    state.settings.installed = true;
+    persist();
+    renderApp();
+  });
 }
 
 function renderApp() {
@@ -42,7 +58,10 @@ function appExperience() {
     showIntro: introVisible || (!state.setupComplete && !state.introComplete),
     introStep,
     selectedLifeArea,
+    selectedDifficulty,
     setupName: setupNameDraft,
+    canInstall: Boolean(deferredInstallPrompt),
+    isIos: /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone,
   }
 }
 
@@ -87,6 +106,68 @@ function showError(error) {
   showToast(error instanceof Error ? error.message : "Something went wrong.");
 }
 
+function celebrate(kind = "mission") {
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    app.classList.remove("celebrating", "celebrating-level", "celebrating-goal");
+    void app.offsetWidth;
+    app.classList.add(kind === "level-up" ? "celebrating-level" : kind === "goal" ? "celebrating-goal" : "celebrating");
+    setTimeout(() => app.classList.remove("celebrating", "celebrating-level", "celebrating-goal"), 700);
+  }
+  if (!state.settings.soundEnabled) return;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  try {
+    const audio = new AudioContextClass();
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.value = kind === "level-up" ? 740 : kind === "goal" ? 620 : 520;
+    gain.gain.setValueAtTime(0.06, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.18);
+    oscillator.connect(gain);
+    gain.connect(audio.destination);
+    oscillator.start();
+    oscillator.stop(audio.currentTime + 0.18);
+    oscillator.addEventListener("ended", () => audio.close(), { once: true });
+  } catch (error) {
+    console.warn("Celebration sound could not be played.", error);
+  }
+}
+
+function downloadReminderCalendar() {
+  const date = new Date();
+  const ymd = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
+  const content = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Hunter System//Daily Reminder//EN",
+    "BEGIN:VEVENT", `UID:hunter-system-${id()}@local`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "")}`,
+    `DTSTART:${ymd}T090000`, "DURATION:PT15M", "RRULE:FREQ=DAILY",
+    "SUMMARY:Hunter System daily check-in", "DESCRIPTION:Open Hunter System and choose one small mission.",
+    "END:VEVENT", "END:VCALENDAR", "",
+  ].join("\r\n");
+  const url = URL.createObjectURL(new Blob([content], { type: "text/calendar;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "hunter-system-reminder.ics";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function installApp() {
+  if (!deferredInstallPrompt) {
+    showToast("Use your browser menu to install this app.");
+    return;
+  }
+  const prompt = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  await prompt.prompt();
+  const choice = await prompt.userChoice;
+  if (choice.outcome === "accepted") {
+    state.settings.installed = true;
+    persist();
+  }
+  renderApp();
+}
+
 function currentDayRecord() {
   let record = state.days.find((day) => day.date === today());
   if (!record) {
@@ -104,6 +185,7 @@ function beginActiveDay() {
     const skipped = Math.max(0, gap - 1);
     state.streak = previous && skipped <= 1 ? state.streak + 1 : 1;
     state.settings.lastActiveDate = key;
+    state.settings.lastMissedCheckedDate = key;
     state.settings.missedDaysCharged = 0;
   }
 }
@@ -121,6 +203,7 @@ function toggleQuest(quest) {
       undoQuestReward(state, reward);
       state.streak = reward.previousStreak;
       state.settings.lastActiveDate = reward.previousActiveDate;
+      state.settings.lastMissedCheckedDate = reward.previousMissedCheckedDate || null;
       state.settings.missedDaysCharged = Number(reward.previousMissedDaysCharged) || 0;
       const day = state.days.find((entry) => entry.date === reward.date);
       if (day) day.clears = Math.max(0, day.clears - 1);
@@ -137,21 +220,24 @@ function toggleQuest(quest) {
   snapshotForUndo();
   const previousStreak = state.streak;
   const previousActiveDate = state.settings.lastActiveDate;
+  const previousMissedCheckedDate = state.settings.lastMissedCheckedDate;
   const previousMissedDaysCharged = state.settings.missedDaysCharged;
+  const levelBefore = levelFromXp(state.xp);
   beginActiveDay();
   const reward = applyQuestReward(state, quest);
   const day = currentDayRecord();
   day.clears += 1;
   const logId = id();
-  state.log.unshift({ id: logId, date: today(), type: "quest", text: quest.title, xp: reward.xp });
+  state.log.unshift({ id: logId, date: today(), type: "quest", text: quest.title, xp: reward.xp, stat: quest.stat || "discipline" });
   quest.done = true;
   quest.lastReward = {
-    ...reward, previousStreak, previousActiveDate,
+    ...reward, previousStreak, previousActiveDate, previousMissedCheckedDate,
     previousMissedDaysCharged,
     date: today(), logId,
   };
   persist();
   renderApp();
+  celebrate(levelFromXp(state.xp) > levelBefore ? "level-up" : "mission");
   if (navigator.vibrate) navigator.vibrate(24);
   showUndoToast(`+${reward.xp} XP · +${reward.gold} coins`);
 }
@@ -160,6 +246,7 @@ function openDialog(title, body, submitLabel, onSubmit, options = {}) {
   dialog.innerHTML = `<form method="dialog" class="modal-form" id="modal-form"><div class="modal-head"><div><p class="eyebrow">${escapeHtml(options.eyebrow || "DETAILS")}</p><h2 id="dialog-title">${escapeHtml(title)}</h2></div><button class="icon-button" type="button" data-action="close-dialog" aria-label="Close dialog">×</button></div>${body}<div class="modal-actions"><button class="button button-quiet" value="cancel" type="button" data-action="close-dialog">CLOSE</button><button class="button button-primary" type="submit">${escapeHtml(submitLabel)}</button></div></form>`;
   dialog.showModal();
   const form = dialog.querySelector("#modal-form");
+  if (form.querySelector("[data-goal-preview]")) refreshGoalPreview(form);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     try {
@@ -169,6 +256,23 @@ function openDialog(title, body, submitLabel, onSubmit, options = {}) {
       showError(error);
     }
   });
+}
+
+function refreshGoalPreview(form) {
+  const preview = form.querySelector("[data-goal-preview]");
+  if (!preview) return;
+  const deadline = String(form.elements.deadline.value || "");
+  const totalUnits = Number(form.elements.totalUnits.value) || 1;
+  const summary = preview.querySelector(".goal-preview-summary");
+  if (!deadline) {
+    summary.textContent = "Add a deadline to see your weekly target, daily suggestion, and finish date.";
+    return;
+  }
+  const plan = goalPlan(totalUnits, deadline);
+  const hoursPerDay = Math.max(0.5, Number(form.elements.hours.value) || 1);
+  const minutesPerUnit = Math.round(hoursPerDay * 60 / plan.dailyTarget);
+  const finishDate = new Date(`${plan.finishDate}T12:00:00`).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+  summary.textContent = `${plan.weeklyTarget} units per week · daily suggestion: ${plan.dailyTarget} unit${plan.dailyTarget === 1 ? "" : "s"} (${minutesPerUnit} min/unit from your ${hoursPerDay}h/day) · target finish ${finishDate}`;
 }
 
 function openHelp() {
@@ -243,7 +347,10 @@ function finishSetup() {
   const selected = MISSION_PRESETS.find((area) => area.id === selectedLifeArea);
   if (!selected) throw new Error("Choose a focus area to continue.");
   const name = String(app.querySelector('[name="setup-name"]')?.value || "").trim();
+  const difficulty = app.querySelector('[name="setup-difficulty"]:checked')?.value;
+  selectedDifficulty = ["gentle", "standard", "hardcore"].includes(difficulty) ? difficulty : "standard";
   state.profile = { ...state.profile, name: name || state.profile.name || "Hunter", lifeArea: selected.id };
+  state.settings.difficulty = selectedDifficulty;
   if (!state.quests.length) {
     state.quests = selected.missions.map((mission) => ({
       ...mission, id: id(), done: false,
@@ -345,12 +452,14 @@ function handleMissionMenuAction(button) {
 }
 
 function addGoal(existing = null) {
-  const goal = existing || { title: "", description: "", deadline: "", totalUnits: 12, xpPerUnit: 30, stat: "focus" };
+  const goal = existing || { title: "", description: "", deadline: "", totalUnits: 12, xpPerUnit: 30, stat: "focus", hoursPerDay: state.profile.hoursPerDay || 1 };
   const body = `<label class="field">Goal name<input name="title" required maxlength="80" value="${escapeHtml(goal.title)}" placeholder="e.g. Learn conversational Japanese"></label>
     <label class="field">Why it matters<input name="description" maxlength="150" value="${escapeHtml(goal.description || "")}" placeholder="A short reminder of the bigger picture"></label>
-    <div class="field-row"><label class="field">Deadline<input type="date" name="deadline" value="${escapeHtml(goal.deadline)}" required></label><label class="field">Total steps<input type="number" name="totalUnits" value="${Number(goal.totalUnits) || 1}" min="1" required></label></div>
+    <div class="field-row"><label class="field">Deadline<input type="date" name="deadline" value="${escapeHtml(goal.deadline)}" required></label><label class="field">Total units<input type="number" name="totalUnits" value="${Number(goal.totalUnits) || 1}" min="1" required></label></div>
+    <label class="field">Hours available per day<input name="hours" type="number" min="0.5" max="24" step="0.5" value="${Number(goal.hoursPerDay) || 1}" required></label>
     <div class="field-row"><label class="field">XP per step<input name="xp" type="number" min="1" max="1000" value="${Number(goal.xpPerUnit) || 30}" required></label><label class="field">Stat<select name="stat">${Object.entries(STAT_GUIDE).map(([key, stat]) => `<option value="${key}" ${goal.stat === key ? "selected" : ""}>${stat.label}</option>`).join("")}</select></label></div>
-    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this long goal</label>` : `<p class="form-note">We'll set weekly steps from your deadline and total steps.</p>`}`;
+    <section class="goal-preview" data-goal-preview><p class="eyebrow">YOUR PLAN</p><p class="goal-preview-summary"></p></section>
+    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this long goal</label>` : ""}`;
   openDialog(existing ? "Edit long goal" : "Add a long goal", body, existing ? "SAVE GOAL" : "CREATE GOAL", (data) => {
     if (existing && data.get("delete")) {
       snapshotForUndo();
@@ -363,7 +472,16 @@ function addGoal(existing = null) {
     const title = String(data.get("title") || "").trim();
     const deadline = String(data.get("deadline") || "");
     if (!title || !deadline) throw new Error("Enter a goal name and deadline.");
-    const edited = { ...goal, title, description: String(data.get("description") || "").trim(), deadline, totalUnits: Math.max(1, Number(data.get("totalUnits")) || 1), xpPerUnit: Math.max(1, Number(data.get("xp")) || 1), stat: safeStat(data.get("stat")) };
+    const edited = {
+      ...goal,
+      title,
+      description: String(data.get("description") || "").trim(),
+      deadline,
+      totalUnits: Math.max(1, Number(data.get("totalUnits")) || 1),
+      hoursPerDay: Math.max(0.5, Number(data.get("hours")) || 1),
+      xpPerUnit: Math.max(1, Number(data.get("xp")) || 1),
+      stat: safeStat(data.get("stat")),
+    };
     if (existing) {
       const priorDone = existing.units.filter((unit) => unit.done).map((unit) => unit.id);
       edited.units = splitGoal(edited).map((unit) => ({ ...unit, done: priorDone.includes(unit.id) }));
@@ -372,6 +490,7 @@ function addGoal(existing = null) {
       edited.id = id();
       edited.units = splitGoal(edited);
       edited.createdAt = new Date().toISOString();
+      edited.createdDate = today();
       state.goals.push(edited);
     }
     persist();
@@ -456,6 +575,35 @@ function openReview() {
   });
 }
 
+function saveWeeklyPlan() {
+  const selectedIds = [...app.querySelectorAll('[name="weekly-missions"]:checked')].map((input) => input.value);
+  if (selectedIds.length !== 3) throw new Error("Choose exactly three focus missions.");
+  const activeIds = new Set(state.quests.filter((quest) => !quest.archived).map((quest) => quest.id));
+  if (selectedIds.some((missionId) => !activeIds.has(missionId))) throw new Error("Choose three active missions.");
+  const challengeTarget = Number(app.querySelector('[name="challenge-target"]:checked')?.value);
+  if (!Number.isInteger(challengeTarget) || challengeTarget < 1 || challengeTarget > 1000) throw new Error("Choose a weekly challenge size.");
+  const thisWeek = weekKey(today());
+  const previousDate = new Date(`${thisWeek}T12:00:00`);
+  previousDate.setDate(previousDate.getDate() - 7);
+  const previousWeek = weekKey(previousDate.toLocaleDateString("en-CA"));
+  const wins = String(app.querySelector('[name="weekly-wins"]')?.value || "").trim();
+  const adjustment = String(app.querySelector('[name="weekly-adjustment"]')?.value || "").trim();
+  state.settings.bossTarget = challengeTarget;
+  state.settings.weeklyPlan = { week: thisWeek, focusMissionIds: selectedIds };
+  state.reviews = state.reviews.filter((review) => review.week !== previousWeek);
+  state.reviews.unshift({
+    week: previousWeek,
+    wins,
+    adjustment,
+    focus: selectedIds.map((missionId) => state.quests.find((quest) => quest.id === missionId)?.title || "").filter(Boolean).join(", "),
+    at: new Date().toISOString(),
+  });
+  recordLog("review", "Saved weekly plan");
+  persist();
+  renderApp();
+  showToast("Weekly plan saved.");
+}
+
 function exportData() {
   const backup = clone(state);
   backup.settings.lastBackupAt = new Date().toISOString();
@@ -517,6 +665,35 @@ function handleAction(button) {
     selectedLifeArea = button.dataset.area;
     renderApp();
   } else if (action === "setup-confirm") finishSetup();
+  else if (action === "apply-penalty") {
+    const result = applyPendingPenalty(state);
+    if (!result.requested) return;
+    recordLog("penalty", `${result.missedDays} missed day${result.missedDays === 1 ? "" : "s"} — ${result.applied} XP loss`, -result.applied);
+    persist();
+    renderApp();
+    showToast(result.applied ? `Penalty applied: ${result.applied} XP.` : "Penalty reviewed; no XP was available to remove.");
+  } else if (action === "complete-comeback") {
+    snapshotForUndo();
+    if (!completeComeback(state)) return;
+    recordLog("comeback", "Completed the comeback mission; streak restored", 0);
+    persist();
+    renderApp();
+    showUndoToast("Streak restored.");
+  } else if (action === "dismiss-install") {
+    state.settings.installPromptDismissed = true;
+    persist();
+    renderApp();
+  } else if (action === "install-app") {
+    installApp().catch(showError);
+  } else if (action === "toggle-sound") {
+    state.settings.soundEnabled = !state.settings.soundEnabled;
+    persist();
+    renderApp();
+    showToast(`Celebration sound ${state.settings.soundEnabled ? "on" : "off"}.`);
+  } else if (action === "reminder-ics") {
+    downloadReminderCalendar();
+    showToast("Recurring calendar reminder downloaded.");
+  }
   else if (action === "open-intro") {
     introVisible = true;
     introStep = 0;
@@ -548,6 +725,8 @@ function handleAction(button) {
     if (!unit) return;
     if (!unit.done) {
       snapshotForUndo();
+      const levelBefore = levelFromXp(state.xp);
+      const goalWasComplete = goal.units.every((entry) => entry.done);
       beginActiveDay();
       unit.done = true;
       const reward = { xp: unit.xp, gold: 0, stat: unit.stat };
@@ -557,6 +736,8 @@ function handleAction(button) {
       recordLog("dungeon", `${goal.title}: ${unit.title}`, reward.xp);
       persist();
       renderApp();
+      if (levelFromXp(state.xp) > levelBefore) celebrate("level-up");
+      else if (!goalWasComplete && goal.units.every((entry) => entry.done)) celebrate("goal");
       showUndoToast(`+${reward.xp} XP · step complete`);
     } else {
       snapshotForUndo();
@@ -595,6 +776,7 @@ function handleAction(button) {
     const item = state.items.find((entry) => entry.id === targetId);
     if (item) addShopItem(item);
   } else if (action === "review") openReview();
+  else if (action === "save-weekly-plan") saveWeeklyPlan();
   else if (action === "export") exportData();
   else if (action === "import") importFile.click();
   else if (action === "reset") resetAll();
@@ -636,19 +818,31 @@ function handleRollover() {
   if (changedTimezone) {
     state.settings.lastRolledDate = key;
     state.settings.lastActiveDate = key;
+    state.settings.lastMissedCheckedDate = key;
     state.settings.missedDaysCharged = 0;
   }
-  const result = rollover(state, key);
+  rollover(state, key);
   state.settings.lastTimezone = timezone;
-  if (result.missedDays) showToast(`${result.penalty} XP penalty for ${result.missedDays} missed day${result.missedDays === 1 ? "" : "s"}.`);
   persist();
 }
 
 try {
   state = loadState();
+  selectedDifficulty = state.settings.difficulty || "standard";
   handleRollover();
   renderApp();
   app.addEventListener("click", onAppClick);
+  app.addEventListener("change", (event) => {
+    if (event.target.name === "setup-difficulty") {
+      selectedDifficulty = event.target.value;
+      return;
+    }
+    if (event.target.name !== "weekly-missions" || !event.target.checked) return;
+    if (app.querySelectorAll('[name="weekly-missions"]:checked').length > 3) {
+      event.target.checked = false;
+      showToast("Choose up to three focus missions.");
+    }
+  });
   app.addEventListener("pointerdown", (event) => {
     const card = event.target.closest(".quest-card");
     if (event.pointerType !== "touch" || !card || event.target.closest("button")) return;
@@ -688,6 +882,7 @@ try {
     }
   });
   dialog.addEventListener("input", (event) => {
+    if (event.target.form?.querySelector("[data-goal-preview]")) refreshGoalPreview(event.target.form);
     if (event.target.name !== "title" || !dialog.querySelector('[name="difficulty"]')) return;
     const stat = dialog.querySelector('[name="stat"]');
     if (stat && stat.dataset.userChosen !== "true") stat.value = guessMissionStat(event.target.value);
@@ -697,6 +892,7 @@ try {
       event.target.dataset.userChosen = "true";
       return;
     }
+    if (event.target.form?.querySelector("[data-goal-preview]")) refreshGoalPreview(event.target.form);
     if (event.target.name !== "template" || !event.target.value) return;
     const [areaId, rawIndex] = event.target.value.split(":");
     const area = MISSION_PRESETS.find((entry) => entry.id === areaId);
@@ -735,6 +931,7 @@ try {
     }).catch((error) => console.warn("Could not request persistent storage.", error));
   }, { once: true });
   initServiceWorker();
+  initInstallPrompt();
   setupNameDraft = state.profile.name || "";
   selectedLifeArea = state.profile.lifeArea || "career";
   offerHelpHint();
