@@ -19,7 +19,11 @@ const worker = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 for (const filename of diskFiles) {
   if (!worker.includes(`"./presets/${filename}"`)) throw new Error(`${filename} is missing from the service-worker precache.`);
 }
-if (!worker.includes('const CACHE = "hunter-system-v1.7.0"')) {
+const workflow = readFileSync(new URL("../.github/workflows/pages.yml", import.meta.url), "utf8");
+if (!workflow.includes("cp -R css js icons fonts presets _site/")) {
+  throw new Error("The Pages workflow must stage the built-in presets.");
+}
+if (!worker.includes('const CACHE = "hunter-system-v1.7.1"')) {
   throw new Error("Bump the service-worker cache version for this preset release.");
 }
 console.log(`Validated ${diskFiles.length} built-in preset files.`);
