@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyQuestReward, businessDayKey, createInitialState, daysBetween, levelFromXp,
-  migrate, MISSION_PRESETS, rankForLevel, rollover, streakMultiplier, undoQuestReward, weekKey,
+  compareMissionSchedule, guessMissionStat, migrate, missionAppliesOnDay, MISSION_PRESETS, rankForLevel, rollover, streakMultiplier, undoQuestReward, weekKey,
 } from "../js/rules.js";
 import { validateImport } from "../js/state.js";
 import { splitGoal } from "../js/chunker.js";
@@ -89,7 +89,7 @@ test("week key uses Monday and handles a Sunday/Monday boundary", () => {
 
 test("migration upgrades a legacy document and rejects future schemas", () => {
   const state = migrate({ xp: 10 });
-  assert.equal(state.schemaVersion, 3);
+  assert.equal(state.schemaVersion, 4);
   assert.deepEqual(state.profile, { name: "", dreams: "", hoursPerDay: 1, lifeArea: "" });
   assert.throws(() => migrate({ schemaVersion: 999 }), /newer app version/);
 });
@@ -105,7 +105,7 @@ test("schema migration preserves saved progress and skips first-run setup for ex
   saved.gold = 12;
   saved.quests = [{ id: "saved-quest", title: "Read", xp: 20, done: true }];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 3);
+  assert.equal(upgraded.schemaVersion, 4);
   assert.equal(upgraded.setupComplete, true);
   assert.equal(upgraded.introComplete, true);
   assert.equal(upgraded.profile.lifeArea, "");
@@ -122,6 +122,40 @@ test("each first-run focus preset provides three editable starter missions", () 
   assert.ok(MISSION_PRESETS.every((preset) => preset.missions.length >= 2 && preset.missions.length <= 3));
 });
 
+test("mission stat suggestions follow common task keywords and default to discipline", () => {
+  assert.equal(guessMissionStat("Read a chapter"), "intelligence");
+  assert.equal(guessMissionStat("Go for a walk"), "vitality");
+  assert.equal(guessMissionStat("Write a scene"), "creativity");
+  assert.equal(guessMissionStat("Plan tomorrow"), "focus");
+  assert.equal(guessMissionStat("Do the daily task"), "discipline");
+});
+
+test("mission repeat days, skip dates and times control today's plan ordering", () => {
+  const monday = "2026-06-08";
+  assert.equal(missionAppliesOnDay({ repeatDays: [1] }, monday), true);
+  assert.equal(missionAppliesOnDay({ repeatDays: [1] }, "2026-06-09"), false);
+  assert.equal(missionAppliesOnDay({ skippedDate: monday }, monday), false);
+  assert.equal(missionAppliesOnDay({ archived: true }, monday), false);
+  const scheduled = { time: "09:00", kind: "bonus" };
+  const unscheduled = { time: "", kind: "core" };
+  const earlier = { time: "08:30", kind: "core" };
+  assert.ok(compareMissionSchedule(earlier, scheduled) < 0);
+  assert.ok(compareMissionSchedule(scheduled, unscheduled) < 0);
+});
+
+test("schema migration adds mission schedule and archive defaults without changing mission progress", () => {
+  const saved = createInitialState();
+  saved.schemaVersion = 3;
+  saved.quests = [{ id: "saved", title: "Read", xp: 20, gold: 5, stat: "intelligence", kind: "core", done: true, time: "25:00" }];
+  const upgraded = migrate(saved);
+  assert.equal(upgraded.schemaVersion, 4);
+  assert.equal(upgraded.quests[0].done, true);
+  assert.equal(upgraded.quests[0].time, "");
+  assert.deepEqual(upgraded.quests[0].repeatDays, []);
+  assert.equal(upgraded.quests[0].archived, false);
+  assert.equal(upgraded.quests[0].skippedDate, "");
+});
+
 test("business-day key rolls over at 4 AM local time", () => {
   assert.equal(businessDayKey(new Date(2026, 0, 2, 3, 59)), "2026-01-01");
   assert.equal(businessDayKey(new Date(2026, 0, 2, 4, 0)), "2026-01-02");
@@ -132,10 +166,13 @@ test("day distance uses calendar dates rather than fixed local milliseconds", ()
 });
 
 test("import validation accepts current and migratable backups, rejects invalid JSON shapes", () => {
-  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 3);
+  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 4);
   assert.equal(validateImport(JSON.stringify({ xp: 10 })).xp, 10);
   assert.throws(() => validateImport('{"schemaVersion":1}'), /valid Hunter System backup/);
   assert.throws(() => validateImport("[]"), /JSON object/);
+  const invalidTime = createInitialState();
+  invalidTime.quests = [{ id: "bad-time", title: "Study", xp: 20, gold: 5, stat: "intelligence", kind: "core", time: "25:00", repeatDays: [], archived: false, skippedDate: "" }];
+  assert.throws(() => validateImport(JSON.stringify(invalidTime)), /valid Hunter System backup/);
 });
 
 test("goal chunking paces total units across the weeks until deadline", () => {

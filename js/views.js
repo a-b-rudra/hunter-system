@@ -1,4 +1,4 @@
-import { businessDayKey, levelFromXp, MISSION_PRESETS, rankForLevel, STAT_GUIDE, streakMultiplier, weekKey } from "./rules.js";
+import { businessDayKey, compareMissionSchedule, levelFromXp, missionAppliesOnDay, MISSION_PRESETS, rankForLevel, STAT_GUIDE, streakMultiplier, weekKey } from "./rules.js";
 
 const STAT_LABELS = Object.fromEntries(Object.entries(STAT_GUIDE).map(([key, stat]) => [key, stat.label]));
 
@@ -77,12 +77,21 @@ function heatmap(state) {
   return `<section class="panel heat-panel"><div class="section-heading"><div><p class="eyebrow">CONSISTENCY</p><h2>28-day activity</h2></div><span class="muted">LESS <i class="heat-swatch"></i> MORE</span></div><div class="heatmap" aria-label="28 day activity heatmap">${cells}</div></section>`;
 }
 
+function missionsForToday(state) {
+  const date = businessDayKey();
+  return state.quests.filter((quest) => missionAppliesOnDay(quest, date)).sort(compareMissionSchedule);
+}
+
+function missionTiming(quest) {
+  if (!quest.time) return "";
+  return `<span class="mission-time">${escapeHtml(quest.time)}</span>`;
+}
+
 function todayPage(state) {
   const level = levelFromXp(state.xp);
   const multiplier = streakMultiplier(state.streak);
   const date = new Date(`${businessDayKey()}T12:00:00`);
-  const missions = state.quests.filter((quest) => !quest.done)
-    .sort((a, b) => Number(a.kind === "bonus") - Number(b.kind === "bonus"));
+  const missions = missionsForToday(state).filter((quest) => !quest.done);
   const next = missions[0];
   const within = state.xp - (100 * level * (level - 1) / 2);
   const nextLevelXp = 100 * level;
@@ -97,8 +106,8 @@ function todayPage(state) {
       <div class="progress-track" role="progressbar" aria-label="XP to next level" aria-valuemin="0" aria-valuemax="${nextLevelXp}" aria-valuenow="${within}"><span style="width:${Math.min(100, Math.round(within / nextLevelXp * 100))}%"></span></div>
       <p>${Math.max(0, nextLevelXp - within)} XP to level ${level + 1}</p>
     </section>
-    ${next ? `<section class="next-mission" aria-labelledby="next-mission-title"><p class="eyebrow">YOUR NEXT MISSION</p><span class="mission-type">${next.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span><h2 id="next-mission-title">${escapeHtml(next.title)}</h2><p>${escapeHtml(next.description || "A small step that moves you forward.")}</p><div class="mission-reward">+${next.xp} XP <span>·</span> +${next.gold} coins</div><button class="button button-primary complete-mission" data-action="toggle-quest" data-id="${escapeHtml(next.id)}">Complete mission</button></section>` : `<section class="empty-card today-empty"><span class="empty-rune">✦</span><h2>You're all caught up.</h2><p>Add a small mission when you're ready.</p><button class="button button-primary" data-action="add-quest">ADD A MISSION</button></section>`}
-    ${missions.length > 1 ? `<section class="remaining-missions"><div class="section-heading"><div><p class="eyebrow">AFTER THIS</p><h2>Remaining missions</h2></div><span>${missions.length - 1}</span></div><div class="today-mission-list">${missions.slice(1).map((quest) => `<article class="today-mission"><div><span class="mission-type">${quest.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span><h3>${escapeHtml(quest.title)}</h3><p>${escapeHtml(quest.description || "A small step that moves you forward.")}</p></div><button class="button button-outline" data-action="toggle-quest" data-id="${escapeHtml(quest.id)}">Complete</button></article>`).join("")}</div></section>` : ""}
+    ${next ? `<section class="next-mission" aria-labelledby="next-mission-title"><p class="eyebrow">YOUR NEXT MISSION</p><span class="mission-type">${next.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span>${missionTiming(next)}<h2 id="next-mission-title">${escapeHtml(next.title)}</h2><p>${escapeHtml(next.description || "A small step that moves you forward.")}</p><div class="mission-reward">+${next.xp} XP <span>·</span> +${next.gold} coins</div><button class="button button-primary complete-mission" data-action="toggle-quest" data-id="${escapeHtml(next.id)}">Complete mission</button></section>` : `<section class="empty-card today-empty"><span class="empty-rune">✦</span><h2>You're all caught up.</h2><p>Add a small mission when you're ready.</p><button class="button button-primary" data-action="add-quest">ADD A MISSION</button></section>`}
+    ${missions.length > 1 ? `<section class="remaining-missions"><div class="section-heading"><div><p class="eyebrow">AFTER THIS</p><h2>Remaining missions</h2></div><span>${missions.length - 1}</span></div><div class="today-mission-list">${missions.slice(1).map((quest) => `<article class="today-mission"><div><span class="mission-type">${quest.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span>${missionTiming(quest)}<h3>${escapeHtml(quest.title)}</h3><p>${escapeHtml(quest.description || "A small step that moves you forward.")}</p></div><button class="button button-outline" data-action="toggle-quest" data-id="${escapeHtml(quest.id)}">Complete</button></article>`).join("")}</div></section>` : ""}
     ${state.quests.some((quest) => quest.done) ? `<p class="today-completed">${state.quests.filter((quest) => quest.done).length} mission${state.quests.filter((quest) => quest.done).length === 1 ? "" : "s"} completed today.</p>` : ""}
     ${backupBanner(state)}
   </main>`;
@@ -137,20 +146,23 @@ function setupWizard(state, selectedArea, setupName) {
 }
 
 function questCard(quest) {
-  return `<article class="quest-card ${quest.done ? "is-done" : ""}"><button class="quest-check" data-action="toggle-quest" data-id="${escapeHtml(quest.id)}" aria-label="${quest.done ? "Uncomplete" : "Complete"} ${escapeHtml(quest.title)}" aria-pressed="${Boolean(quest.done)}">${quest.done ? "✓" : ""}</button>
-    <div class="quest-main"><div class="quest-title-row"><h3>${escapeHtml(quest.title)}</h3><span class="quest-kind">${quest.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span></div><p>${escapeHtml(quest.description || "A step toward your next level.")}</p><div class="quest-reward"><span>✦ ${quest.xp} XP</span><span>◇ ${quest.gold} coins</span><span>${STAT_LABELS[quest.stat] || "Discipline"} +</span></div></div>
-    <button class="icon-button" data-action="edit-quest" data-id="${escapeHtml(quest.id)}" aria-label="Edit ${escapeHtml(quest.title)}">···</button></article>`;
+  return `<article class="quest-card ${quest.done ? "is-done" : ""} ${quest.archived ? "is-archived" : ""}"><button class="quest-check" data-action="toggle-quest" data-id="${escapeHtml(quest.id)}" aria-label="${quest.done ? "Uncomplete" : "Complete"} ${escapeHtml(quest.title)}" aria-pressed="${Boolean(quest.done)}" ${quest.archived ? "disabled" : ""}>${quest.done ? "✓" : ""}</button>
+    <div class="quest-main"><div class="quest-title-row"><h3>${escapeHtml(quest.title)}</h3><span class="quest-kind">${quest.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span></div><div class="mission-meta">${missionTiming(quest)}${quest.skippedDate === businessDayKey() ? `<span class="mission-time">Skipped today</span>` : ""}</div><p>${escapeHtml(quest.description || "A step toward your next level.")}</p><div class="quest-reward"><span>✦ ${quest.xp} XP</span><span>◇ ${quest.gold} coins</span><span>${STAT_LABELS[quest.stat] || "Discipline"} +</span></div></div>
+    <button class="icon-button" data-action="mission-menu" data-id="${escapeHtml(quest.id)}" aria-label="Mission options for ${escapeHtml(quest.title)}">···</button></article>`;
 }
 
 function questsPage(state) {
-  const core = state.quests.filter((quest) => quest.kind !== "bonus");
-  const bonus = state.quests.filter((quest) => quest.kind === "bonus");
+  const activeMissions = state.quests.filter((quest) => !quest.archived);
+  const core = activeMissions.filter((quest) => quest.kind !== "bonus");
+  const bonus = activeMissions.filter((quest) => quest.kind === "bonus");
+  const archived = state.quests.filter((quest) => quest.archived);
   return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">TODAY'S PLAN</p><h1>Missions<span class="title-dot">.</span></h1><p>Choose a few clear actions for today.</p></div><button class="button button-primary" data-action="add-quest">＋ ADD MISSION</button></div>
     <div class="quest-summary"><span><b>${state.quests.filter((q) => q.done).length}</b> completed</span><span>${state.streak} day streak</span><span>${streakMultiplier(state.streak).toFixed(2)}× XP</span></div>
     <div class="section-heading"><div><p class="eyebrow">PRIORITIES</p><h2>Must-do missions</h2></div><span class="muted">${core.filter((q) => q.done).length}/${core.length} done</span></div>
     <div class="quest-list">${core.length ? core.map(questCard).join("") : `<div class="empty-inline"><span>✦</span><p>No must-do missions yet. Add one small daily action.</p></div>`}</div>
     <div class="section-heading bonus-heading"><div><p class="eyebrow">OPTIONAL</p><h2>Extra missions</h2></div><button class="text-link" data-action="add-quest" data-kind="bonus">＋ ADD EXTRA</button></div>
     <div class="quest-list">${bonus.length ? bonus.map(questCard).join("") : `<div class="empty-inline"><span>◇</span><p>Extra missions are optional. Add one when you're ready.</p></div>`}</div>
+    ${archived.length ? `<details class="archived-missions"><summary>Archived missions (${archived.length})</summary><div class="quest-list">${archived.map(questCard).join("")}</div></details>` : ""}
     <section class="panel penalty-note"><span class="note-icon">!</span><p><strong>Missed a day?</strong> With Standard rules, a missed day costs 5 XP, up to 50 XP. One missed day preserves your streak; two or more reset it. Open help for details.</p></section>
   </main>`;
 }

@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const DAILY_PENALTY = 5;
 export const PENALTY_CAP = 50;
 
@@ -70,6 +70,21 @@ export const MISSION_PRESETS = [
   },
 ];
 
+export function guessMissionStat(text = "") {
+  const title = String(text).toLowerCase();
+  const matches = {
+    strength: /\b(strength|lift|lifting|gym|train|training|workout|exercise)\b/,
+    vitality: /\b(walk|walking|run|running|sleep|rest|health|water|stretch|recovery|meal)\b/,
+    intelligence: /\b(read|reading|study|studying|learn|learning|practice|course|lesson|language|research|book)\b/,
+    creativity: /\b(write|writing|draw|drawing|sketch|design|create|creating|make|making|compose|music|art)\b/,
+    focus: /\b(focus|meditat|plan|planning|reflect|journal|concentrat)\b/,
+  };
+  for (const [stat, pattern] of Object.entries(matches)) {
+    if (pattern.test(title)) return stat;
+  }
+  return "discipline";
+}
+
 export function xpForLevel(level) {
   const safeLevel = Math.max(1, Math.floor(Number(level) || 1));
   return 100 * safeLevel * (safeLevel - 1) / 2;
@@ -118,6 +133,19 @@ export function weekKey(dayKey) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+export function missionAppliesOnDay(quest, dayKey) {
+  const [year, month, day] = dayKey.split("-").map(Number);
+  const weekday = new Date(year, month - 1, day, 12).getDay();
+  return !quest.archived &&
+    quest.skippedDate !== dayKey &&
+    (!quest.repeatDays?.length || quest.repeatDays.includes(weekday));
+}
+
+export function compareMissionSchedule(a, b) {
+  return (a.time || "99:99").localeCompare(b.time || "99:99") ||
+    Number(a.kind === "bonus") - Number(b.kind === "bonus");
+}
+
 export function migrate(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("Backup must be a JSON object.");
@@ -134,6 +162,16 @@ export function migrate(input) {
   if (typeof migrated.onboardingComplete !== "boolean") migrated.onboardingComplete = Boolean(migrated.profile.name);
   if (!Array.isArray(migrated.goals)) migrated.goals = [];
   if (!Array.isArray(migrated.quests)) migrated.quests = [];
+  for (const quest of migrated.quests) {
+    if (!quest || typeof quest !== "object") continue;
+    const timeParts = typeof quest.time === "string" ? quest.time.match(/^(\d{2}):(\d{2})$/) : null;
+    quest.time = timeParts && Number(timeParts[1]) < 24 && Number(timeParts[2]) < 60 ? quest.time : "";
+    quest.repeatDays = Array.isArray(quest.repeatDays)
+      ? [...new Set(quest.repeatDays.map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))]
+      : [];
+    quest.archived = Boolean(quest.archived);
+    if (typeof quest.skippedDate !== "string") quest.skippedDate = "";
+  }
   if (!Array.isArray(migrated.items)) migrated.items = [];
   if (!Array.isArray(migrated.log)) migrated.log = [];
   if (!Array.isArray(migrated.days)) migrated.days = [];

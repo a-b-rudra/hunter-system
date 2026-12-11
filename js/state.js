@@ -37,6 +37,8 @@ export function validateImport(text) {
     const statNames = ["strength", "intelligence", "vitality", "discipline", "focus", "creativity"];
     const validStat = (value) => statNames.includes(value);
     const validDayKey = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const validTime = (value) => value === "" || (typeof value === "string" &&
+      /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
     const validQuest = (entry) => entry && typeof entry.id === "string" &&
       typeof entry.title === "string" && Number.isFinite(entry.xp) &&
       Number.isFinite(entry.gold) && ["core", "bonus"].includes(entry.kind) &&
@@ -63,6 +65,12 @@ export function validateImport(text) {
       !statNames.every((key) => Number.isFinite(parsed.stats[key])) ||
       !requiredArrays.every((key) => Array.isArray(parsed[key])) ||
       !parsed.quests.every(validQuest) ||
+      (version >= 4 && !parsed.quests.every((quest) =>
+        validTime(quest.time) &&
+        Array.isArray(quest.repeatDays) &&
+        quest.repeatDays.every((day) => Number.isInteger(day) && day >= 0 && day <= 6) &&
+        typeof quest.archived === "boolean" &&
+        typeof quest.skippedDate === "string")) ||
       !parsed.goals.every(validGoal) ||
       !parsed.items.every(validItem) ||
       !parsed.days.every(validDay) ||

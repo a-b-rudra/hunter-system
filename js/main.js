@@ -1,4 +1,4 @@
-import { applyQuestReward, businessDayKey, createInitialState, daysBetween, MISSION_PRESETS, rollover, SCHEMA_VERSION, STAT_GUIDE, undoQuestReward, weekKey } from "./rules.js";
+import { applyQuestReward, businessDayKey, createInitialState, daysBetween, guessMissionStat, MISSION_PRESETS, rollover, SCHEMA_VERSION, STAT_GUIDE, undoQuestReward, weekKey } from "./rules.js";
 import { loadState, saveState, STORAGE_KEY, validateImport } from "./state.js";
 import { splitGoal } from "./chunker.js";
 import { escapeHtml, render } from "./views.js";
@@ -15,6 +15,8 @@ let introStep = 0;
 let introVisible = false;
 let selectedLifeArea = "career";
 let setupNameDraft = "";
+let missionPressTimer;
+let missionPressPoint;
 
 const id = () => globalThis.crypto?.randomUUID?.() || `hs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const today = () => businessDayKey();
@@ -265,29 +267,81 @@ function safeStat(value) {
 
 function addQuest(kind = "core", existing = null) {
   const quest = existing || { title: "", description: "", xp: 20, gold: 5, stat: "discipline", kind };
-  const body = `<label class="field">Mission name<input name="title" required maxlength="70" value="${escapeHtml(quest.title)}" placeholder="Read for 20 minutes"></label>
-    <label class="field">Description<input name="description" maxlength="120" value="${escapeHtml(quest.description || "")}" placeholder="Optional reminder"></label>
-    <div class="field-row"><label class="field">XP points<input name="xp" type="number" min="1" max="1000" value="${Number(quest.xp) || 20}" required></label><label class="field">Coins<input name="gold" type="number" min="0" max="1000" value="${Number(quest.gold) || 0}" required></label></div>
-    <div class="field-row"><label class="field">Mission type<select name="kind"><option value="core" ${quest.kind === "core" ? "selected" : ""}>Must-do</option><option value="bonus" ${quest.kind === "bonus" ? "selected" : ""}>Extra</option></select></label><label class="field">Stat<select name="stat">${Object.entries(STAT_GUIDE).map(([key, stat]) => `<option value="${key}" ${quest.stat === key ? "selected" : ""}>${stat.label}</option>`).join("")}</select></label></div>
-    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this mission</label>` : ""}`;
+  const selectedDifficulty = [10, 20, 40].includes(Number(quest.xp)) ? Number(quest.xp) : null;
+  const difficulties = [[10, "Easy"], [20, "Medium"], [40, "Hard"]];
+  const templates = MISSION_PRESETS.flatMap((area) => area.missions.map((mission, index) =>
+    `<option value="${area.id}:${index}">${escapeHtml(area.label)} — ${escapeHtml(mission.title)}</option>`)).join("");
+  const days = [["1", "Mon"], ["2", "Tue"], ["3", "Wed"], ["4", "Thu"], ["5", "Fri"], ["6", "Sat"], ["0", "Sun"]];
+  const body = `<label class="field">What will you do?<input name="title" required maxlength="70" value="${escapeHtml(quest.title)}" placeholder="e.g. Read for 20 minutes"></label>
+    <fieldset class="difficulty-picker"><legend>Choose a size</legend>${difficulties.map(([xp, label]) => `<label class="difficulty-option"><input type="radio" name="difficulty" value="${xp}" ${selectedDifficulty === xp ? "checked" : ""}><span>${label}<strong>${xp} XP</strong></span></label>`).join("")}</fieldset>
+    <label class="field">Stat<select name="stat">${Object.entries(STAT_GUIDE).map(([key, stat]) => `<option value="${key}" ${quest.stat === key ? "selected" : ""}>${stat.label}</option>`).join("")}</select></label>
+    <details class="advanced-fields"><summary>Advanced options</summary>
+      <label class="field">Start from a template<select name="template"><option value="">Choose an optional template</option>${templates}</select></label>
+      <label class="field">Description<input name="description" maxlength="120" value="${escapeHtml(quest.description || "")}" placeholder="Optional reminder"></label>
+      <div class="field-row"><label class="field">Coins earned<input name="gold" type="number" min="0" max="1000" value="${Number(quest.gold) || 0}" required></label><label class="field">Mission type<select name="kind"><option value="core" ${quest.kind === "core" ? "selected" : ""}>Must-do</option><option value="bonus" ${quest.kind === "bonus" ? "selected" : ""}>Extra</option></select></label></div>
+      <label class="field">Time of day (optional)<input name="time" type="time" value="${escapeHtml(quest.time || "")}"></label>
+      <fieldset class="repeat-days"><legend>Repeat on (leave blank for every day)</legend>${days.map(([value, label]) => `<label><input type="checkbox" name="repeatDays" value="${value}" ${quest.repeatDays?.includes(Number(value)) ? "checked" : ""}><span>${label}</span></label>`).join("")}</fieldset>
+    </details>`;
   openDialog(existing ? "Edit this mission" : "Add a mission", body, existing ? "SAVE MISSION" : "ADD MISSION", (data) => {
     const title = String(data.get("title") || "").trim();
     if (!title) throw new Error("Mission name can't be empty.");
-    if (existing && data.get("delete")) {
-      snapshotForUndo();
-      state.quests = state.quests.filter((entry) => entry.id !== existing.id);
-      persist();
-      renderApp();
-      showUndoToast("Mission deleted.");
-      return;
-    }
-    const updated = { ...quest, title, description: String(data.get("description") || "").trim(), xp: Math.max(1, Number(data.get("xp")) || 1), gold: Math.max(0, Number(data.get("gold")) || 0), kind: data.get("kind"), stat: safeStat(data.get("stat")) };
+    const updated = {
+      ...quest,
+      title,
+      description: String(data.get("description") || "").trim(),
+      xp: Math.max(1, Number(data.get("difficulty")) || Number(quest.xp) || 20),
+      gold: Math.max(0, Number(data.get("gold")) || 0),
+      kind: String(data.get("kind") || quest.kind || "core"),
+      stat: safeStat(data.get("stat")),
+      time: String(data.get("time") || ""),
+      repeatDays: data.getAll("repeatDays").map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+    };
     if (existing) Object.assign(existing, updated);
-    else state.quests.push({ ...updated, id: id(), done: false });
+    else state.quests.push({ ...updated, id: id(), done: false, archived: false, skippedDate: "" });
     persist();
     renderApp();
     showToast(existing ? "Mission updated." : "Mission added.");
   });
+}
+
+function openMissionMenu(quest) {
+  const actionButton = (action, label, style = "") =>
+    `<button class="button ${style}" type="button" data-action="mission-menu-action" data-id="${escapeHtml(quest.id)}" data-mission-action="${action}">${label}</button>`;
+  const body = `<div class="mission-menu-actions">${actionButton("edit", "Edit mission", "button-outline")}${quest.archived ? actionButton("restore", "Restore mission", "button-outline") : `${quest.done ? "" : actionButton("skip", "Skip today", "button-quiet")}${actionButton("archive", "Archive mission", "button-quiet")}`}${actionButton("delete", "Delete mission", "button-danger")}</div>`;
+  openDialog("Mission options", body, "DONE", () => {});
+}
+
+function handleMissionMenuAction(button) {
+  const quest = state.quests.find((entry) => entry.id === button.dataset.id);
+  if (!quest) throw new Error("This mission is no longer available.");
+  const action = button.dataset.missionAction;
+  dialog.close();
+  if (action === "edit") {
+    addQuest(quest.kind, quest);
+  } else if (action === "restore") {
+    quest.archived = false;
+    persist();
+    renderApp();
+    showToast("Mission restored.");
+  } else if (action === "skip") {
+    snapshotForUndo();
+    quest.skippedDate = today();
+    persist();
+    renderApp();
+    showUndoToast("Mission skipped for today.");
+  } else if (action === "archive") {
+    snapshotForUndo();
+    quest.archived = true;
+    persist();
+    renderApp();
+    showUndoToast("Mission archived.");
+  } else if (action === "delete") {
+    snapshotForUndo();
+    state.quests = state.quests.filter((entry) => entry.id !== quest.id);
+    persist();
+    renderApp();
+    showUndoToast("Mission deleted.");
+  }
 }
 
 function addGoal(existing = null) {
@@ -473,7 +527,12 @@ function handleAction(button) {
   else if (action === "open-intake") openIntake(true);
   else if (action === "example") loadExample();
   else if (action === "add-quest") addQuest(button.dataset.kind || "core");
-  else if (action === "edit-quest") {
+  else if (action === "mission-menu") {
+    const quest = state.quests.find((entry) => entry.id === targetId);
+    if (quest) openMissionMenu(quest);
+  } else if (action === "mission-menu-action") {
+    handleMissionMenuAction(button);
+  } else if (action === "edit-quest") {
     const quest = state.quests.find((entry) => entry.id === targetId);
     if (quest) addQuest(quest.kind, quest);
   } else if (action === "toggle-quest") {
@@ -590,11 +649,69 @@ try {
   handleRollover();
   renderApp();
   app.addEventListener("click", onAppClick);
+  app.addEventListener("pointerdown", (event) => {
+    const card = event.target.closest(".quest-card");
+    if (event.pointerType !== "touch" || !card || event.target.closest("button")) return;
+    missionPressPoint = { x: event.clientX, y: event.clientY };
+    missionPressTimer = setTimeout(() => {
+      missionPressTimer = null;
+      const menu = card.querySelector('[data-action="mission-menu"]');
+      if (menu) handleAction(menu);
+    }, 650);
+  });
+  app.addEventListener("pointermove", (event) => {
+    if (!missionPressPoint) return;
+    if (Math.hypot(event.clientX - missionPressPoint.x, event.clientY - missionPressPoint.y) > 10) {
+      clearTimeout(missionPressTimer);
+      missionPressTimer = null;
+      missionPressPoint = null;
+    }
+  });
+  for (const eventName of ["pointerup", "pointercancel"]) {
+    app.addEventListener(eventName, () => {
+      clearTimeout(missionPressTimer);
+      missionPressTimer = null;
+      missionPressPoint = null;
+    });
+  }
   app.addEventListener("input", (event) => {
     if (event.target.name === "setup-name") setupNameDraft = event.target.value;
   });
   dialog.addEventListener("click", (event) => {
-    if (event.target.closest('[data-action="close-dialog"]')) dialog.close();
+    const button = event.target.closest("[data-action]");
+    if (!button) return;
+    event.preventDefault();
+    try {
+      handleAction(button);
+    } catch (error) {
+      showError(error);
+    }
+  });
+  dialog.addEventListener("input", (event) => {
+    if (event.target.name !== "title" || !dialog.querySelector('[name="difficulty"]')) return;
+    const stat = dialog.querySelector('[name="stat"]');
+    if (stat && stat.dataset.userChosen !== "true") stat.value = guessMissionStat(event.target.value);
+  });
+  dialog.addEventListener("change", (event) => {
+    if (event.target.name === "stat") {
+      event.target.dataset.userChosen = "true";
+      return;
+    }
+    if (event.target.name !== "template" || !event.target.value) return;
+    const [areaId, rawIndex] = event.target.value.split(":");
+    const area = MISSION_PRESETS.find((entry) => entry.id === areaId);
+    const mission = area?.missions[Number(rawIndex)];
+    if (!mission) return;
+    const form = event.target.form;
+    form.elements.title.value = mission.title;
+    form.elements.description.value = mission.description;
+    form.elements.gold.value = mission.gold;
+    form.elements.kind.value = mission.kind;
+    form.elements.stat.value = mission.stat;
+    form.elements.stat.dataset.userChosen = "true";
+    const difficulty = [...form.querySelectorAll('[name="difficulty"]')]
+      .sort((a, b) => Math.abs(Number(a.value) - mission.xp) - Math.abs(Number(b.value) - mission.xp))[0];
+    if (difficulty) difficulty.checked = true;
   });
   window.addEventListener("hashchange", renderApp);
   document.addEventListener("visibilitychange", () => {
