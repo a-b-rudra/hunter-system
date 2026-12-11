@@ -1,6 +1,65 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const DAILY_PENALTY = 5;
 export const PENALTY_CAP = 50;
+
+export const MISSION_PRESETS = [
+  {
+    id: "career", label: "Career", icon: "↗",
+    missions: [
+      { title: "Practice one useful skill for 15 minutes", description: "A small step toward the work you want.", xp: 20, gold: 5, stat: "intelligence", kind: "core" },
+      { title: "Take one step toward a role you want", description: "Learn, prepare, or make a connection.", xp: 20, gold: 5, stat: "discipline", kind: "core" },
+      { title: "Capture one win from today", description: "Notice progress you might otherwise miss.", xp: 10, gold: 3, stat: "focus", kind: "bonus" },
+    ],
+  },
+  {
+    id: "exam-prep", label: "Exam prep", icon: "▤",
+    missions: [
+      { title: "Review one topic for 15 minutes", description: "Keep the next study step small and clear.", xp: 20, gold: 5, stat: "intelligence", kind: "core" },
+      { title: "Answer five practice questions", description: "Use recall to make learning stick.", xp: 20, gold: 5, stat: "focus", kind: "core" },
+      { title: "Write down one thing to revisit", description: "Save a note for your next study session.", xp: 10, gold: 3, stat: "discipline", kind: "bonus" },
+    ],
+  },
+  {
+    id: "writing", label: "Writing", icon: "✎",
+    missions: [
+      { title: "Write for 15 minutes", description: "A few sentences count as a start.", xp: 20, gold: 5, stat: "creativity", kind: "core" },
+      { title: "Revise one paragraph", description: "Make one small part clearer.", xp: 20, gold: 5, stat: "focus", kind: "core" },
+      { title: "Capture one idea", description: "Keep a line, scene, or question for later.", xp: 10, gold: 3, stat: "creativity", kind: "bonus" },
+    ],
+  },
+  {
+    id: "fitness", label: "Fitness", icon: "⌁",
+    missions: [
+      { title: "Move for 20 minutes", description: "Walk, train, or choose movement that fits today.", xp: 20, gold: 5, stat: "vitality", kind: "core" },
+      { title: "Stretch for five minutes", description: "A little mobility is worthwhile.", xp: 20, gold: 5, stat: "strength", kind: "core" },
+      { title: "Prepare for your next workout", description: "Set out clothes or fill a water bottle.", xp: 10, gold: 3, stat: "discipline", kind: "bonus" },
+    ],
+  },
+  {
+    id: "creative", label: "Creative", icon: "✧",
+    missions: [
+      { title: "Make something for 15 minutes", description: "Sketch, build, play, or experiment.", xp: 20, gold: 5, stat: "creativity", kind: "core" },
+      { title: "Study one creative reference", description: "Notice one idea you can learn from.", xp: 20, gold: 5, stat: "intelligence", kind: "core" },
+      { title: "Save one idea for later", description: "Keep a prompt, image, or rough note.", xp: 10, gold: 3, stat: "focus", kind: "bonus" },
+    ],
+  },
+  {
+    id: "money", label: "Money", icon: "◇",
+    missions: [
+      { title: "Review today's spending", description: "A quick check-in is enough.", xp: 20, gold: 5, stat: "discipline", kind: "core" },
+      { title: "Move a small amount toward savings", description: "Choose an amount that feels comfortable.", xp: 20, gold: 5, stat: "focus", kind: "core" },
+      { title: "Check one bill or due date", description: "Keep one upcoming item visible.", xp: 10, gold: 3, stat: "intelligence", kind: "bonus" },
+    ],
+  },
+  {
+    id: "learning", label: "Learning", icon: "✦",
+    missions: [
+      { title: "Study for 15 minutes", description: "Choose one topic and begin.", xp: 20, gold: 5, stat: "intelligence", kind: "core" },
+      { title: "Write three notes from what you learned", description: "Summarize ideas in your own words.", xp: 20, gold: 5, stat: "focus", kind: "core" },
+      { title: "Recall one idea without your notes", description: "A quick memory check helps learning stick.", xp: 10, gold: 3, stat: "discipline", kind: "bonus" },
+    ],
+  },
+];
 
 export function xpForLevel(level) {
   const safeLevel = Math.max(1, Math.floor(Number(level) || 1));
@@ -62,6 +121,8 @@ export function migrate(input) {
   migrated.profile.name = typeof migrated.profile.name === "string" ? migrated.profile.name : "";
   migrated.profile.dreams = typeof migrated.profile.dreams === "string" ? migrated.profile.dreams : "";
   migrated.profile.hoursPerDay = Number(migrated.profile.hoursPerDay) || 1;
+  migrated.profile.lifeArea = typeof migrated.profile.lifeArea === "string" ? migrated.profile.lifeArea : "";
+  if (typeof migrated.onboardingComplete !== "boolean") migrated.onboardingComplete = Boolean(migrated.profile.name);
   if (!Array.isArray(migrated.goals)) migrated.goals = [];
   if (!Array.isArray(migrated.quests)) migrated.quests = [];
   if (!Array.isArray(migrated.items)) migrated.items = [];
@@ -74,20 +135,21 @@ export function migrate(input) {
   migrated.gold = Math.max(0, Number(migrated.gold) || 0);
   migrated.streak = Math.max(0, Number(migrated.streak) || 0);
   if (!Array.isArray(migrated.reviews)) migrated.reviews = [];
+  migrated.setupComplete = typeof migrated.setupComplete === "boolean" ? migrated.setupComplete : Boolean(migrated.onboardingComplete);
+  migrated.introComplete = typeof migrated.introComplete === "boolean" ? migrated.introComplete : Boolean(migrated.onboardingComplete);
   migrated.settings = {
     lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastTimezone: null, missedDaysCharged: 0,
     bossTarget: 10, bossClaims: [],
     ...(migrated.settings && typeof migrated.settings === "object" ? migrated.settings : {}),
   };
   if (!Array.isArray(migrated.settings.bossClaims)) migrated.settings.bossClaims = [];
-  if (typeof migrated.onboardingComplete !== "boolean") migrated.onboardingComplete = Boolean(migrated.profile.name);
   return migrated;
 }
 
 export function createInitialState() {
   return {
     schemaVersion: SCHEMA_VERSION,
-    profile: { name: "", dreams: "", hoursPerDay: 1 },
+    profile: { name: "", dreams: "", hoursPerDay: 1, lifeArea: "" },
     xp: 0,
     gold: 0,
     streak: 0,
@@ -100,6 +162,8 @@ export function createInitialState() {
     reviews: [],
     settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastTimezone: null, missedDaysCharged: 0 },
     onboardingComplete: false,
+    setupComplete: false,
+    introComplete: false,
   };
 }
 

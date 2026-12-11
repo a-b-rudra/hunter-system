@@ -1,4 +1,4 @@
-import { createInitialState, migrate } from "./rules.js";
+import { createInitialState, migrate, SCHEMA_VERSION } from "./rules.js";
 
 export const STORAGE_KEY = "hunter-system-v1";
 
@@ -32,7 +32,7 @@ export function validateImport(text) {
     throw new TypeError("Backup must be a JSON object.");
   }
   const version = Number(parsed.schemaVersion ?? 0);
-  if (version === 1) {
+  if (version >= 1 && version <= SCHEMA_VERSION) {
     const requiredArrays = ["quests", "goals", "items", "days", "log", "reviews"];
     const statNames = ["strength", "intelligence", "vitality", "discipline", "focus", "creativity"];
     const validStat = (value) => statNames.includes(value);
@@ -53,10 +53,12 @@ export function validateImport(text) {
     const validLog = (entry) => entry && typeof entry.id === "string" &&
       validDayKey(entry.date) && typeof entry.type === "string" &&
       typeof entry.text === "string" && Number.isFinite(entry.xp);
-    if (!parsed.profile || typeof parsed.profile !== "object" ||
+    if (    !parsed.profile || typeof parsed.profile !== "object" ||
       typeof parsed.profile.name !== "string" ||
       typeof parsed.profile.dreams !== "string" ||
       !Number.isFinite(parsed.profile.hoursPerDay) ||
+    (version >= 2 && (typeof parsed.profile.lifeArea !== "string" ||
+      typeof parsed.setupComplete !== "boolean" || typeof parsed.introComplete !== "boolean")) ||
       !parsed.stats || typeof parsed.stats !== "object" ||
       !statNames.every((key) => Number.isFinite(parsed.stats[key])) ||
       !requiredArrays.every((key) => Array.isArray(parsed[key])) ||

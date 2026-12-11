@@ -1,4 +1,4 @@
-import { businessDayKey, levelFromXp, rankForLevel, streakMultiplier, weekKey } from "./rules.js";
+import { businessDayKey, levelFromXp, MISSION_PRESETS, rankForLevel, streakMultiplier, weekKey } from "./rules.js";
 
 const STAT_LABELS = {
   strength: "STR", intelligence: "INT", vitality: "VIT",
@@ -17,7 +17,7 @@ function activeTab() {
 
 function nav(active) {
   const tabs = [
-    ["home", "⌂", "System"],
+    ["home", "⌂", "Today"],
     ["quests", "✦", "Quests"],
     ["dungeons", "◈", "Dungeons"],
     ["shop", "◇", "Shop"],
@@ -75,40 +75,63 @@ function heatmap(state) {
   return `<section class="panel heat-panel"><div class="section-heading"><div><p class="eyebrow">CONSISTENCY</p><h2>28-day activity</h2></div><span class="muted">LESS <i class="heat-swatch"></i> MORE</span></div><div class="heatmap" aria-label="28 day activity heatmap">${cells}</div></section>`;
 }
 
-function home(state) {
+function todayPage(state) {
   const level = levelFromXp(state.xp);
   const multiplier = streakMultiplier(state.streak);
-  const boss = weekCounts(state);
-  const today = new Date(`${businessDayKey()}T12:00:00`);
-  const sunday = today.getDay() === 0;
-  const reviewedWeek = state.reviews.some((entry) => entry.week === weekKey(businessDayKey()));
-  const quests = state.quests.filter((quest) => !quest.done);
-  return `<main class="content">
+  const date = new Date(`${businessDayKey()}T12:00:00`);
+  const missions = state.quests.filter((quest) => !quest.done)
+    .sort((a, b) => Number(a.kind === "bonus") - Number(b.kind === "bonus"));
+  const next = missions[0];
+  const within = state.xp - (100 * level * (level - 1) / 2);
+  const nextLevelXp = 100 * level;
+  const dateLabel = date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  return `<main class="content today-content">
+    <section class="today-heading">
+      <div><p class="eyebrow">TODAY</p><h1>Hi, ${escapeHtml(state.profile.name || "Hunter")}.</h1><p class="today-date">${escapeHtml(dateLabel)}</p></div>
+      <div class="today-streak"><span>STREAK</span><strong>${state.streak} <small>${state.streak === 1 ? "day" : "days"}</small></strong><span>${multiplier.toFixed(2)}× XP</span></div>
+    </section>
+    <section class="today-xp" aria-label="Level progress">
+      <div class="today-xp-heading"><strong>Level ${level}</strong><span>${within} / ${nextLevelXp} XP</span></div>
+      <div class="progress-track" role="progressbar" aria-label="XP to next level" aria-valuemin="0" aria-valuemax="${nextLevelXp}" aria-valuenow="${within}"><span style="width:${Math.min(100, Math.round(within / nextLevelXp * 100))}%"></span></div>
+      <p>${Math.max(0, nextLevelXp - within)} XP to level ${level + 1}</p>
+    </section>
+    ${next ? `<section class="next-mission" aria-labelledby="next-mission-title"><p class="eyebrow">YOUR NEXT MISSION</p><span class="mission-type">${next.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span><h2 id="next-mission-title">${escapeHtml(next.title)}</h2><p>${escapeHtml(next.description || "A small step that moves you forward.")}</p><div class="mission-reward">+${next.xp} XP <span>·</span> +${next.gold} coins</div><button class="button button-primary complete-mission" data-action="toggle-quest" data-id="${escapeHtml(next.id)}">Complete mission</button></section>` : `<section class="empty-card today-empty"><span class="empty-rune">✦</span><h2>You're all caught up.</h2><p>Add a small mission when you're ready.</p><button class="button button-primary" data-action="add-quest">ADD A MISSION</button></section>`}
+    ${missions.length > 1 ? `<section class="remaining-missions"><div class="section-heading"><div><p class="eyebrow">AFTER THIS</p><h2>Remaining missions</h2></div><span>${missions.length - 1}</span></div><div class="today-mission-list">${missions.slice(1).map((quest) => `<article class="today-mission"><div><span class="mission-type">${quest.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span><h3>${escapeHtml(quest.title)}</h3><p>${escapeHtml(quest.description || "A small step that moves you forward.")}</p></div><button class="button button-outline" data-action="toggle-quest" data-id="${escapeHtml(quest.id)}">Complete</button></article>`).join("")}</div></section>` : ""}
+    ${state.quests.some((quest) => quest.done) ? `<p class="today-completed">${state.quests.filter((quest) => quest.done).length} mission${state.quests.filter((quest) => quest.done).length === 1 ? "" : "s"} completed today.</p>` : ""}
     ${backupBanner(state)}
-    <section class="hero">
-      <div class="hero-copy"><p class="eyebrow">YOUR DAILY STATUS</p><h1>Welcome back,<br><span>${escapeHtml(state.profile.name || "Hunter")}.</span></h1>
-      <p class="hero-sub">Every small victory sharpens the blade.</p><a class="button button-primary" href="#quests">VIEW TODAY'S QUESTS <span aria-hidden="true">↗</span></a></div>
-      <div class="level-orb"><div class="orb-inner"><span>LEVEL</span><strong>${level}</strong><small>${rankForLevel(level)} RANK</small></div></div>
-      <div class="hero-corners" aria-hidden="true"></div>
-    </section>
-    <section class="metric-row" aria-label="Progress summary">
-      <article class="metric"><span class="metric-icon blue">✦</span><div><span class="metric-label">TOTAL XP</span><strong>${state.xp.toLocaleString()}</strong><small>+${quests.length ? quests[0].xp : 0} next clear</small></div></article>
-      <article class="metric"><span class="metric-icon amber">◷</span><div><span class="metric-label">CURRENT STREAK</span><strong>${state.streak} <small>days</small></strong><small class="good">${multiplier.toFixed(2)}× multiplier</small></div></article>
-      <article class="metric"><span class="metric-icon gold">◇</span><div><span class="metric-label">GOLD</span><strong>${state.gold.toLocaleString()}</strong><small>Earned through action</small></div></article>
-    </section>
-    <div class="section-heading"><div><p class="eyebrow">CHARACTER BUILD</p><h2>Hunter attributes</h2></div><a class="text-link" href="#log">VIEW LOG →</a></div>
-    ${statCards(state)}
-    <div class="home-columns">
-      <section class="panel boss-panel"><div class="section-heading"><div><p class="eyebrow">WEEKLY CHALLENGE</p><h2>Weekly boss</h2></div><span class="boss-mark">BOSS</span></div>
-        <p>Clear ${boss.target} quests this week to defeat the gatekeeper.</p><div class="progress-track boss-progress"><span style="width:${Math.min(100, boss.done / boss.target * 100)}%"></span></div>
-        <div class="boss-footer"><span>${boss.done} / ${boss.target} clears</span><strong>+250 XP · +100 G</strong></div>
-        ${boss.done >= boss.target ? `<button class="button button-small boss-claim" data-action="claim-boss" data-week="${boss.week}" ${boss.claimed ? "disabled" : ""}>${boss.claimed ? "BOSS DEFEATED" : "CLAIM BOSS REWARD"}</button>` : ""}
-      </section>
-      ${heatmap(state)}
-    </div>
-    ${sunday && !reviewedWeek ? `<section class="review-callout"><span class="review-sigil">◎</span><div><p class="eyebrow">SUNDAY RESET</p><strong>Time for your weekly review.</strong><span>Keep what worked. Reforge what didn't.</span></div><button class="button button-outline" data-action="review">START REVIEW</button></section>` : ""}
-    ${!state.goals.length && !state.quests.length ? `<section class="empty-card"><span class="empty-rune">ᛉ</span><h2>Your system is waiting.</h2><p>Set your first intention, then turn it into a dungeon.</p><button class="button button-primary" data-action="open-intake">START YOUR AWAKENING</button><button class="button button-quiet" data-action="example">LOAD EXAMPLE</button></section>` : ""}
   </main>`;
+}
+
+const INTRO_STEPS = [
+  { title: "A small system for real life", text: "Choose a few actions that matter to you. Hunter System keeps your progress on this device and helps you build a steady routine.", icon: "ᛉ" },
+  { title: "Every clear earns XP", text: "Complete a mission to earn XP and grow a stat. XP raises your level. Completing missions on consecutive days adds a small streak bonus.", icon: "✦" },
+  { title: "Start with today's missions", text: "Must-do missions are your daily priorities. Extra missions are optional. Start with one small action; you can edit or add more later.", icon: "◷" },
+  { title: "Missed days are recoverable", text: "With Standard rules, a missed day costs 5 XP (up to 50). One missed day preserves your streak; two or more reset it. You can choose a gentler setting later.", icon: "◇" },
+];
+
+function introView(stepIndex = 0) {
+  const step = INTRO_STEPS[Math.min(INTRO_STEPS.length - 1, Math.max(0, stepIndex))];
+  const stepNumber = Math.min(INTRO_STEPS.length, Math.max(1, stepIndex + 1));
+  return `<main class="guided-screen intro-screen"><section class="guided-card intro-card" aria-labelledby="intro-title">
+    <a class="brand guided-brand" href="#home" aria-label="Hunter System"><span class="rune">ᛉ</span><span>HUNTER<span class="brand-light"> SYSTEM</span></span></a>
+    <div class="intro-progress" aria-label="Introduction screen ${stepNumber} of ${INTRO_STEPS.length}">${INTRO_STEPS.map((_, index) => `<span class="${index < stepNumber ? "active" : ""}"></span>`).join("")}</div>
+    <span class="intro-icon" aria-hidden="true">${step.icon}</span><p class="eyebrow">GETTING STARTED · ${stepNumber} OF ${INTRO_STEPS.length}</p>
+    <h1 id="intro-title">${escapeHtml(step.title)}</h1><p class="intro-copy">${escapeHtml(step.text)}</p>
+    <div class="guided-actions"><button class="button button-primary" data-action="intro-next">${stepNumber === INTRO_STEPS.length ? "Choose a focus" : "Continue"}</button><button class="button button-quiet" data-action="skip-intro">Skip intro</button></div>
+  </section></main>`;
+}
+
+function setupWizard(state, selectedArea, setupName) {
+  const selected = MISSION_PRESETS.find((area) => area.id === selectedArea) || MISSION_PRESETS[0];
+  return `<main class="guided-screen setup-screen"><section class="guided-card setup-card" aria-labelledby="setup-title">
+    <a class="brand guided-brand" href="#home" aria-label="Hunter System"><span class="rune">ᛉ</span><span>HUNTER<span class="brand-light"> SYSTEM</span></span></a>
+    <p class="eyebrow">YOUR FIRST DAY</p><h1 id="setup-title">What would you like to focus on?</h1><p class="setup-intro">Pick one area. We'll add three small missions you can edit any time.</p>
+    <div class="preset-grid" role="group" aria-label="Choose a life area">${MISSION_PRESETS.map((area) => `<button class="preset-option ${area.id === selected.id ? "selected" : ""}" type="button" data-action="select-area" data-area="${area.id}" aria-pressed="${area.id === selected.id}"><span aria-hidden="true">${area.icon}</span><strong>${escapeHtml(area.label)}</strong></button>`).join("")}</div>
+    <label class="setup-name">What should we call you?<input name="setup-name" maxlength="40" value="${escapeHtml(setupName || "")}" placeholder="Your name (optional)" autocomplete="given-name"></label>
+    <button class="button button-primary setup-confirm" data-action="setup-confirm">Start today's missions</button>
+    <p class="setup-private">Your choices stay on this device.</p>
+    <details class="preset-preview"><summary>Preview the ${selected.missions.length} ${escapeHtml(selected.label)} missions</summary><ul>${selected.missions.map((mission) => `<li>${escapeHtml(mission.title)}</li>`).join("")}</ul></details>
+  </section></main>`;
 }
 
 function questCard(quest) {
@@ -169,15 +192,18 @@ function settingsPage(state, storageInfo) {
       <div class="setting-row"><div><strong>Restore backup</strong><span>Import a Hunter System JSON file.</span></div><button class="button button-outline" data-action="import">IMPORT JSON</button></div>
       <div class="setting-row"><div><strong>Browser storage</strong><span>${escapeHtml(storageInfo)}</span></div><span class="local-badge">ON DEVICE</span></div>
     </article>
+    <article class="panel settings-card"><p class="eyebrow">HELP</p><h2>Want a quick refresher?</h2><p>Review how missions, XP, streaks, and missed days work.</p><button class="button button-outline" data-action="open-intro">REOPEN INTRO</button></article>
     <article class="panel settings-card"><p class="eyebrow">PLAYER PROFILE</p><h2>${escapeHtml(state.profile.name || "New Hunter")}</h2><p>${escapeHtml(state.profile.dreams || "No north star added yet.")}</p><div class="setting-row"><div><strong>Daily availability</strong><span>${state.profile.hoursPerDay || 1} hours per day</span></div><button class="button button-outline" data-action="open-intake">EDIT PROFILE</button></div></article>
     <article class="panel settings-card danger-card"><p class="eyebrow">DANGER ZONE</p><h2>Reset all progress</h2><p>This erases this device's saved data. Export a backup first if you may want it later.</p><button class="button button-danger" data-action="reset">RESET ALL DATA</button></article>
     </section><p class="privacy-footnote"><span>◉</span> PRIVATE BY DESIGN <i></i> NO ACCOUNTS <i></i> NO TRACKING</p>
   </main>`;
 }
 
-export function render(state, storageInfo = "Checking…") {
+export function render(state, storageInfo = "Checking…", experience = {}) {
+  if (experience.showIntro) return introView(experience.introStep);
+  if (!state.setupComplete) return setupWizard(state, experience.selectedLifeArea, experience.setupName);
   const active = activeTab();
-  const pages = { home: home(state), quests: questsPage(state), dungeons: dungeonsPage(state), shop: shopPage(state), log: logPage(state), settings: settingsPage(state, storageInfo) };
+  const pages = { home: todayPage(state), quests: questsPage(state), dungeons: dungeonsPage(state), shop: shopPage(state), log: logPage(state), settings: settingsPage(state, storageInfo) };
   const view = pages[active] || pages.home;
   return `${topbar(state)}${view}${nav(pages[active] ? active : "home")}`;
 }

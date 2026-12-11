@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyQuestReward, businessDayKey, createInitialState, daysBetween, levelFromXp,
-  migrate, rankForLevel, rollover, streakMultiplier, undoQuestReward, weekKey,
+  migrate, MISSION_PRESETS, rankForLevel, rollover, streakMultiplier, undoQuestReward, weekKey,
 } from "../js/rules.js";
 import { validateImport } from "../js/state.js";
 import { splitGoal } from "../js/chunker.js";
@@ -89,9 +89,37 @@ test("week key uses Monday and handles a Sunday/Monday boundary", () => {
 
 test("migration upgrades a legacy document and rejects future schemas", () => {
   const state = migrate({ xp: 10 });
-  assert.equal(state.schemaVersion, 1);
-  assert.deepEqual(state.profile, { name: "", dreams: "", hoursPerDay: 1 });
+  assert.equal(state.schemaVersion, 2);
+  assert.deepEqual(state.profile, { name: "", dreams: "", hoursPerDay: 1, lifeArea: "" });
   assert.throws(() => migrate({ schemaVersion: 999 }), /newer app version/);
+});
+
+test("schema migration preserves saved progress and skips first-run setup for existing players", () => {
+  const saved = createInitialState();
+  saved.schemaVersion = 1;
+  saved.profile = { name: "Aria", dreams: "Finish a course", hoursPerDay: 2 };
+  saved.onboardingComplete = true;
+  delete saved.setupComplete;
+  delete saved.introComplete;
+  saved.xp = 145;
+  saved.gold = 12;
+  saved.quests = [{ id: "saved-quest", title: "Read", xp: 20, done: true }];
+  const upgraded = migrate(saved);
+  assert.equal(upgraded.schemaVersion, 2);
+  assert.equal(upgraded.setupComplete, true);
+  assert.equal(upgraded.introComplete, true);
+  assert.equal(upgraded.profile.lifeArea, "");
+  assert.equal(upgraded.profile.name, "Aria");
+  assert.equal(upgraded.xp, 145);
+  assert.equal(upgraded.gold, 12);
+  assert.deepEqual(upgraded.quests, saved.quests);
+});
+
+test("each first-run focus preset provides three editable starter missions", () => {
+  assert.deepEqual(MISSION_PRESETS.map((preset) => preset.id), [
+    "career", "exam-prep", "writing", "fitness", "creative", "money", "learning",
+  ]);
+  assert.ok(MISSION_PRESETS.every((preset) => preset.missions.length >= 2 && preset.missions.length <= 3));
 });
 
 test("business-day key rolls over at 4 AM local time", () => {
@@ -104,7 +132,7 @@ test("day distance uses calendar dates rather than fixed local milliseconds", ()
 });
 
 test("import validation accepts current and migratable backups, rejects invalid JSON shapes", () => {
-  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 1);
+  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 2);
   assert.equal(validateImport(JSON.stringify({ xp: 10 })).xp, 10);
   assert.throws(() => validateImport('{"schemaVersion":1}'), /valid Hunter System backup/);
   assert.throws(() => validateImport("[]"), /JSON object/);

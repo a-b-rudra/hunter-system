@@ -1,4 +1,4 @@
-const CACHE = "hunter-system-v1.0.0";
+const CACHE = "hunter-system-v1.1.0";
 const ASSETS = [
   "./",
   "./index.html",

@@ -1,4 +1,4 @@
-import { applyQuestReward, businessDayKey, createInitialState, daysBetween, rollover, undoQuestReward, weekKey } from "./rules.js";
+import { applyQuestReward, businessDayKey, createInitialState, daysBetween, MISSION_PRESETS, rollover, SCHEMA_VERSION, undoQuestReward, weekKey } from "./rules.js";
 import { loadState, saveState, STORAGE_KEY, validateImport } from "./state.js";
 import { splitGoal } from "./chunker.js";
 import { escapeHtml, render } from "./views.js";
@@ -11,23 +11,36 @@ let state;
 let undoSnapshot = null;
 let toastTimer;
 let storageInfo = "Storage estimate unavailable";
+let introStep = 0;
+let introVisible = false;
+let selectedLifeArea = "career";
+let setupNameDraft = "";
 
 const id = () => globalThis.crypto?.randomUUID?.() || `hs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const today = () => businessDayKey();
 const clone = (value) => structuredClone(value);
 
 function persist() {
-  state.schemaVersion = 1;
+  state.schemaVersion = SCHEMA_VERSION;
   state = saveState(state);
 }
 
 function renderApp() {
-  app.innerHTML = render(state, storageInfo);
+  app.innerHTML = render(state, storageInfo, appExperience());
   if (navigator.storage?.estimate) {
     navigator.storage.estimate().then(({ usage = 0, quota = 0 }) => {
       storageInfo = `${formatBytes(usage)} used${quota ? ` of ${formatBytes(quota)}` : ""}`;
-      if (location.hash === "#settings") app.innerHTML = render(state, storageInfo);
+      if (location.hash === "#settings") app.innerHTML = render(state, storageInfo, appExperience());
     }).catch((error) => console.warn("Storage estimate unavailable.", error));
+  }
+}
+
+function appExperience() {
+  return {
+    showIntro: introVisible || (!state.setupComplete && !state.introComplete),
+    introStep,
+    selectedLifeArea,
+    setupName: setupNameDraft,
   }
 }
 
@@ -163,7 +176,7 @@ function openIntake(editing = false) {
   openDialog(editing ? "Edit your profile" : "Awakening intake", body, editing ? "SAVE PROFILE" : "BEGIN", (data) => {
     const name = String(data.get("name") || "").trim();
     if (!name) throw new Error("Please enter a Hunter name.");
-    state.profile = { name, dreams: String(data.get("dreams") || "").trim(), hoursPerDay: Number(data.get("hours")) || 1 };
+    state.profile = { ...profile, name, dreams: String(data.get("dreams") || "").trim(), hoursPerDay: Number(data.get("hours")) || 1 };
     const title = String(data.get("goalTitle") || "").trim();
     const deadline = String(data.get("deadline") || "");
     if (title && !deadline && !state.goals.length) throw new Error("Add a deadline for your first dungeon.");
@@ -177,12 +190,41 @@ function openIntake(editing = false) {
       state.goals.push(goal);
     }
     state.onboardingComplete = true;
+    state.setupComplete = true;
+    state.introComplete = true;
     if (!state.settings.lastRolledDate) state.settings.lastRolledDate = today();
-    if (!state.settings.lastActiveDate) state.settings.lastActiveDate = today();
     persist();
     renderApp();
     showToast(editing ? "Profile updated." : "System initialized. Let's begin.");
   });
+}
+
+function finishIntro() {
+  introVisible = false;
+  introStep = 0;
+  state.introComplete = true;
+  persist();
+  renderApp();
+}
+
+function finishSetup() {
+  const selected = MISSION_PRESETS.find((area) => area.id === selectedLifeArea);
+  if (!selected) throw new Error("Choose a focus area to continue.");
+  const name = String(app.querySelector('[name="setup-name"]')?.value || "").trim();
+  state.profile = { ...state.profile, name: name || state.profile.name || "Hunter", lifeArea: selected.id };
+  if (!state.quests.length) {
+    state.quests = selected.missions.map((mission) => ({
+      ...mission, id: id(), done: false,
+    }));
+  }
+  state.onboardingComplete = true;
+  state.setupComplete = true;
+  state.introComplete = true;
+  if (!state.settings.lastRolledDate) state.settings.lastRolledDate = today();
+  persist();
+  location.hash = "#home";
+  renderApp();
+  showToast("Your first missions are ready.");
 }
 
 function safeStat(value) {
@@ -378,7 +420,22 @@ function resetAll() {
 function handleAction(button) {
   const action = button.dataset.action;
   const targetId = button.dataset.id;
-  if (action === "close-dialog") dialog.close();
+  if (action === "intro-next") {
+    if (introStep < 3) {
+      introStep += 1;
+      renderApp();
+    } else finishIntro();
+  } else if (action === "skip-intro") finishIntro();
+  else if (action === "select-area") {
+    if (!MISSION_PRESETS.some((area) => area.id === button.dataset.area)) throw new Error("Choose one of the listed focus areas.");
+    selectedLifeArea = button.dataset.area;
+    renderApp();
+  } else if (action === "setup-confirm") finishSetup();
+  else if (action === "open-intro") {
+    introVisible = true;
+    introStep = 0;
+    renderApp();
+  } else if (action === "close-dialog") dialog.close();
   else if (action === "open-intake") openIntake(true);
   else if (action === "example") loadExample();
   else if (action === "add-quest") addQuest(button.dataset.kind || "core");
@@ -499,6 +556,9 @@ try {
   handleRollover();
   renderApp();
   app.addEventListener("click", onAppClick);
+  app.addEventListener("input", (event) => {
+    if (event.target.name === "setup-name") setupNameDraft = event.target.value;
+  });
   dialog.addEventListener("click", (event) => {
     if (event.target.closest('[data-action="close-dialog"]')) dialog.close();
   });
@@ -524,7 +584,8 @@ try {
     }).catch((error) => console.warn("Could not request persistent storage.", error));
   }, { once: true });
   initServiceWorker();
-  if (!state.onboardingComplete) openIntake();
+  setupNameDraft = state.profile.name || "";
+  selectedLifeArea = state.profile.lifeArea || "career";
 } catch (error) {
   app.innerHTML = `<main class="fatal-error"><span class="rune">ᛉ</span><h1>System data unavailable</h1><p>${escapeHtml(error.message)}</p><a href="#settings" class="button button-outline">SETTINGS</a></main>`;
 }
