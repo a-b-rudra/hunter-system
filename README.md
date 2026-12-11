@@ -2,6 +2,8 @@
 
 Hunter System is a private, offline-first solo life tracker. It is a static PWA: no framework, bundler, runtime npm packages, account, analytics, or data API. All player data lives in the browser's `localStorage` under `hunter-system-v1`.
 
+Live app: <https://a-b-rudra.github.io/hunter-system/>
+
 ## Run locally
 
 Serve this folder over HTTP (service workers do not work from `file://`):
@@ -27,7 +29,7 @@ Clearing browser/site data, uninstalling a browser, or switching devices can rem
 
 ## Updating
 
-Push changes to `main`. GitHub Actions stages and publishes the static files to GitHub Pages. Installed clients receive an **Update ready, reload** prompt after the new version is available. If Pages is enabled for the repository, the site URL is `https://<user>.github.io/<repo>/`.
+Push changes to `main`. GitHub Actions stages and publishes the static files to GitHub Pages. Installed clients receive an **Update ready, reload** prompt after the new version is available.
 
 ## Project map
 
