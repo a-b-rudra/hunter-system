@@ -1,0 +1,530 @@
+import { applyQuestReward, businessDayKey, createInitialState, daysBetween, rollover, undoQuestReward, weekKey } from "./rules.js";
+import { loadState, saveState, STORAGE_KEY, validateImport } from "./state.js";
+import { splitGoal } from "./chunker.js";
+import { escapeHtml, render } from "./views.js";
+
+const app = document.querySelector("#app");
+const dialog = document.querySelector("#edit-dialog");
+const toast = document.querySelector("#toast");
+const importFile = document.querySelector("#import-file");
+let state;
+let undoSnapshot = null;
+let toastTimer;
+let storageInfo = "Storage estimate unavailable";
+
+const id = () => globalThis.crypto?.randomUUID?.() || `hs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const today = () => businessDayKey();
+const clone = (value) => structuredClone(value);
+
+function persist() {
+  state.schemaVersion = 1;
+  state = saveState(state);
+}
+
+function renderApp() {
+  app.innerHTML = render(state, storageInfo);
+  if (navigator.storage?.estimate) {
+    navigator.storage.estimate().then(({ usage = 0, quota = 0 }) => {
+      storageInfo = `${formatBytes(usage)} used${quota ? ` of ${formatBytes(quota)}` : ""}`;
+      if (location.hash === "#settings") app.innerHTML = render(state, storageInfo);
+    }).catch((error) => console.warn("Storage estimate unavailable.", error));
+  }
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function showToast(message, actionLabel = "", action = null) {
+  clearTimeout(toastTimer);
+  toast.innerHTML = `<span>${escapeHtml(message)}</span>${actionLabel ? `<button type="button" class="toast-action">${escapeHtml(actionLabel)}</button>` : ""}`;
+  toast.classList.add("visible");
+  const button = toast.querySelector(".toast-action");
+  if (button && action) button.addEventListener("click", action, { once: true });
+  toastTimer = setTimeout(() => toast.classList.remove("visible"), 5000);
+}
+
+function snapshotForUndo() {
+  undoSnapshot = clone(state);
+}
+
+function showUndoToast(message) {
+  showToast(message, "UNDO", () => {
+    if (!undoSnapshot) return;
+    state = clone(undoSnapshot);
+    undoSnapshot = null;
+    persist();
+    renderApp();
+    showToast("Change undone.");
+  });
+}
+
+function showError(error) {
+  showToast(error instanceof Error ? error.message : "Something went wrong.");
+}
+
+function currentDayRecord() {
+  let record = state.days.find((day) => day.date === today());
+  if (!record) {
+    record = { date: today(), clears: 0 };
+    state.days.push(record);
+  }
+  return record;
+}
+
+function beginActiveDay() {
+  const key = today();
+  const previous = state.settings.lastActiveDate;
+  if (key !== previous) {
+    const gap = previous ? daysBetween(previous, key) : 0;
+    const skipped = Math.max(0, gap - 1);
+    state.streak = previous && skipped <= 1 ? state.streak + 1 : 1;
+    state.settings.lastActiveDate = key;
+    state.settings.missedDaysCharged = 0;
+  }
+}
+
+function recordLog(type, text, xp = 0, extra = {}) {
+  state.log.unshift({ id: id(), date: today(), type, text, xp, ...extra });
+  state.log = state.log.slice(0, 500);
+}
+
+function toggleQuest(quest) {
+  if (quest.done) {
+    snapshotForUndo();
+    const reward = quest.lastReward;
+    if (reward) {
+      undoQuestReward(state, reward);
+      state.streak = reward.previousStreak;
+      state.settings.lastActiveDate = reward.previousActiveDate;
+      state.settings.missedDaysCharged = Number(reward.previousMissedDaysCharged) || 0;
+      const day = state.days.find((entry) => entry.date === reward.date);
+      if (day) day.clears = Math.max(0, day.clears - 1);
+      state.log = state.log.filter((entry) => entry.id !== reward.logId);
+    }
+    quest.done = false;
+    delete quest.lastReward;
+    persist();
+    renderApp();
+    showUndoToast("Quest unchecked.");
+    return;
+  }
+
+  snapshotForUndo();
+  const previousStreak = state.streak;
+  const previousActiveDate = state.settings.lastActiveDate;
+  const previousMissedDaysCharged = state.settings.missedDaysCharged;
+  beginActiveDay();
+  const reward = applyQuestReward(state, quest);
+  const day = currentDayRecord();
+  day.clears += 1;
+  const logId = id();
+  state.log.unshift({ id: logId, date: today(), type: "quest", text: quest.title, xp: reward.xp });
+  quest.done = true;
+  quest.lastReward = {
+    ...reward, previousStreak, previousActiveDate,
+    previousMissedDaysCharged,
+    date: today(), logId,
+  };
+  persist();
+  renderApp();
+  if (navigator.vibrate) navigator.vibrate(24);
+  showUndoToast(`+${reward.xp} XP · +${reward.gold} G`);
+}
+
+function openDialog(title, body, submitLabel, onSubmit, options = {}) {
+  dialog.innerHTML = `<form method="dialog" class="modal-form" id="modal-form"><div class="modal-head"><div><p class="eyebrow">${escapeHtml(options.eyebrow || "SYSTEM PROMPT")}</p><h2 id="dialog-title">${escapeHtml(title)}</h2></div><button class="icon-button" type="button" data-action="close-dialog" aria-label="Close dialog">×</button></div>${body}<div class="modal-actions"><button class="button button-quiet" value="cancel" type="button" data-action="close-dialog">CANCEL</button><button class="button button-primary" type="submit">${escapeHtml(submitLabel)}</button></div></form>`;
+  dialog.showModal();
+  const form = dialog.querySelector("#modal-form");
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    try {
+      onSubmit(new FormData(form));
+      dialog.close();
+    } catch (error) {
+      showError(error);
+    }
+  });
+}
+
+function openIntake(editing = false) {
+  const profile = state.profile;
+  const goalFields = editing ? "" : `<div class="field-row"><label class="field">First goal deadline<input type="date" name="deadline" value="${escapeHtml(state.goals[0]?.deadline || "")}"></label>
+      <label class="field">Goal units<input type="number" name="totalUnits" min="1" value="${Number(state.goals[0]?.totalUnits) || 12}" required></label></div>
+    <label class="field">First goal <span class="optional">OPTIONAL</span><input name="goalTitle" maxlength="80" value="${escapeHtml(state.goals[0]?.title || "")}" placeholder="e.g. Run my first 10K"></label>
+    <label class="field">Goal stat<input name="stat" value="${escapeHtml(state.goals[0]?.stat || "focus")}" list="stat-options"><datalist id="stat-options"><option value="strength"><option value="intelligence"><option value="vitality"><option value="discipline"><option value="focus"><option value="creativity"></datalist></label>`;
+  const body = `<label class="field">Hunter name<input name="name" maxlength="40" required value="${escapeHtml(profile.name)}" placeholder="What should we call you?"></label>
+    <label class="field">Your north star<textarea name="dreams" rows="2" maxlength="300" placeholder="What are you building toward?">${escapeHtml(profile.dreams)}</textarea></label>
+    <label class="field">Hours available / day<input type="number" name="hours" min="0.5" max="24" step="0.5" value="${Number(profile.hoursPerDay) || 1}" required></label>
+    ${goalFields}
+    ${editing ? "" : `<p class="form-note">Your goal becomes a dungeon, divided into weekly milestones. Nothing leaves this device.</p>`}`;
+  openDialog(editing ? "Edit your profile" : "Awakening intake", body, editing ? "SAVE PROFILE" : "BEGIN", (data) => {
+    const name = String(data.get("name") || "").trim();
+    if (!name) throw new Error("Please enter a Hunter name.");
+    state.profile = { name, dreams: String(data.get("dreams") || "").trim(), hoursPerDay: Number(data.get("hours")) || 1 };
+    const title = String(data.get("goalTitle") || "").trim();
+    const deadline = String(data.get("deadline") || "");
+    if (title && !deadline && !state.goals.length) throw new Error("Add a deadline for your first dungeon.");
+    if (title && deadline && !state.goals.length) {
+      const goal = {
+        id: id(), title, description: state.profile.dreams, deadline,
+        totalUnits: Math.max(1, Number(data.get("totalUnits")) || 1),
+        xpPerUnit: 30, stat: safeStat(data.get("stat")), createdAt: new Date().toISOString(),
+      };
+      goal.units = splitGoal(goal);
+      state.goals.push(goal);
+    }
+    state.onboardingComplete = true;
+    if (!state.settings.lastRolledDate) state.settings.lastRolledDate = today();
+    if (!state.settings.lastActiveDate) state.settings.lastActiveDate = today();
+    persist();
+    renderApp();
+    showToast(editing ? "Profile updated." : "System initialized. Let's begin.");
+  });
+}
+
+function safeStat(value) {
+  const valid = ["strength", "intelligence", "vitality", "discipline", "focus", "creativity"];
+  return valid.includes(String(value)) ? String(value) : "focus";
+}
+
+function addQuest(kind = "core", existing = null) {
+  const quest = existing || { title: "", description: "", xp: 20, gold: 5, stat: "discipline", kind };
+  const body = `<label class="field">Quest name<input name="title" required maxlength="70" value="${escapeHtml(quest.title)}" placeholder="Read for 20 minutes"></label>
+    <label class="field">Description<input name="description" maxlength="120" value="${escapeHtml(quest.description || "")}" placeholder="Optional reminder"></label>
+    <div class="field-row"><label class="field">XP<input name="xp" type="number" min="1" max="1000" value="${Number(quest.xp) || 20}" required></label><label class="field">Gold<input name="gold" type="number" min="0" max="1000" value="${Number(quest.gold) || 0}" required></label></div>
+    <div class="field-row"><label class="field">Type<select name="kind"><option value="core" ${quest.kind === "core" ? "selected" : ""}>Core</option><option value="bonus" ${quest.kind === "bonus" ? "selected" : ""}>Bonus</option></select></label><label class="field">Stat<select name="stat">${["strength", "intelligence", "vitality", "discipline", "focus", "creativity"].map((item) => `<option value="${item}" ${quest.stat === item ? "selected" : ""}>${item}</option>`).join("")}</select></label></div>
+    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this quest</label>` : ""}`;
+  openDialog(existing ? "Tune this quest" : "Create a quest", body, existing ? "SAVE QUEST" : "ADD QUEST", (data) => {
+    const title = String(data.get("title") || "").trim();
+    if (!title) throw new Error("Quest name can't be empty.");
+    if (existing && data.get("delete")) {
+      snapshotForUndo();
+      state.quests = state.quests.filter((entry) => entry.id !== existing.id);
+      persist();
+      renderApp();
+      showUndoToast("Quest deleted.");
+      return;
+    }
+    const updated = { ...quest, title, description: String(data.get("description") || "").trim(), xp: Math.max(1, Number(data.get("xp")) || 1), gold: Math.max(0, Number(data.get("gold")) || 0), kind: data.get("kind"), stat: safeStat(data.get("stat")) };
+    if (existing) Object.assign(existing, updated);
+    else state.quests.push({ ...updated, id: id(), done: false });
+    persist();
+    renderApp();
+    showToast(existing ? "Quest updated." : "Quest added.");
+  });
+}
+
+function addGoal(existing = null) {
+  const goal = existing || { title: "", description: "", deadline: "", totalUnits: 12, xpPerUnit: 30, stat: "focus" };
+  const body = `<label class="field">Dungeon name<input name="title" required maxlength="80" value="${escapeHtml(goal.title)}" placeholder="e.g. Learn conversational Japanese"></label>
+    <label class="field">Why it matters<input name="description" maxlength="150" value="${escapeHtml(goal.description || "")}" placeholder="A short reminder of the bigger picture"></label>
+    <div class="field-row"><label class="field">Deadline<input type="date" name="deadline" value="${escapeHtml(goal.deadline)}" required></label><label class="field">Total units<input type="number" name="totalUnits" value="${Number(goal.totalUnits) || 1}" min="1" required></label></div>
+    <div class="field-row"><label class="field">XP / milestone<input type="number" name="xp" min="1" max="1000" value="${Number(goal.xpPerUnit) || 30}" required></label><label class="field">Stat<select name="stat">${["strength", "intelligence", "vitality", "discipline", "focus", "creativity"].map((item) => `<option value="${item}" ${goal.stat === item ? "selected" : ""}>${item}</option>`).join("")}</select></label></div>
+    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this dungeon</label>` : `<p class="form-note">Milestones are paced from your deadline: units ÷ weeks remaining, rounded up.</p>`}`;
+  openDialog(existing ? "Edit dungeon" : "Open a new dungeon", body, existing ? "SAVE DUNGEON" : "CREATE DUNGEON", (data) => {
+    if (existing && data.get("delete")) {
+      snapshotForUndo();
+      state.goals = state.goals.filter((entry) => entry.id !== existing.id);
+      persist();
+      renderApp();
+      showUndoToast("Dungeon deleted.");
+      return;
+    }
+    const title = String(data.get("title") || "").trim();
+    const deadline = String(data.get("deadline") || "");
+    if (!title || !deadline) throw new Error("Enter a dungeon name and deadline.");
+    const edited = { ...goal, title, description: String(data.get("description") || "").trim(), deadline, totalUnits: Math.max(1, Number(data.get("totalUnits")) || 1), xpPerUnit: Math.max(1, Number(data.get("xp")) || 1), stat: safeStat(data.get("stat")) };
+    if (existing) {
+      const priorDone = existing.units.filter((unit) => unit.done).map((unit) => unit.id);
+      edited.units = splitGoal(edited).map((unit) => ({ ...unit, done: priorDone.includes(unit.id) }));
+      Object.assign(existing, edited);
+    } else {
+      edited.id = id();
+      edited.units = splitGoal(edited);
+      edited.createdAt = new Date().toISOString();
+      state.goals.push(edited);
+    }
+    persist();
+    renderApp();
+    showToast(existing ? "Dungeon updated." : "Dungeon opened.");
+  });
+}
+
+function addShopItem(existing = null) {
+  const item = existing || { name: "", description: "", cost: 50, emoji: "✧" };
+  const body = `<label class="field">Reward name<input name="name" required maxlength="50" value="${escapeHtml(item.name)}" placeholder="A slow Sunday morning"></label>
+    <label class="field">Description<input name="description" maxlength="100" value="${escapeHtml(item.description || "")}" placeholder="Make it something you'll enjoy"></label>
+    <div class="field-row"><label class="field">Gold cost<input name="cost" type="number" min="1" max="10000" value="${Number(item.cost) || 50}" required></label><label class="field">Symbol<input name="emoji" maxlength="4" value="${escapeHtml(item.emoji || "✧")}"></label></div>
+    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this reward</label>` : ""}`;
+  openDialog(existing ? "Edit reward" : "Add a reward", body, existing ? "SAVE REWARD" : "ADD TO SHOP", (data) => {
+    if (existing && data.get("delete")) {
+      snapshotForUndo();
+      state.items = state.items.filter((entry) => entry.id !== existing.id);
+      persist();
+      renderApp();
+      showUndoToast("Reward deleted.");
+      return;
+    }
+    const name = String(data.get("name") || "").trim();
+    if (!name) throw new Error("Reward name can't be empty.");
+    const updated = { ...item, name, description: String(data.get("description") || "").trim(), cost: Math.max(1, Number(data.get("cost")) || 1), emoji: String(data.get("emoji") || "✧").slice(0, 4) };
+    if (existing) Object.assign(existing, updated);
+    else state.items.push({ ...updated, id: id() });
+    persist();
+    renderApp();
+    showToast(existing ? "Reward updated." : "Reward added.");
+  });
+}
+
+function loadExample() {
+  if (!confirm("Load example data? This replaces the current Hunter System progress.")) return;
+  const fresh = createInitialState();
+  fresh.profile = { name: "Aria", dreams: "Build a life with energy, focus, and room to create.", hoursPerDay: 2 };
+  fresh.onboardingComplete = true;
+  fresh.settings.lastRolledDate = today();
+  fresh.settings.lastActiveDate = today();
+  const deadline = new Date();
+  deadline.setDate(deadline.getDate() + 56);
+  const date = `${deadline.getFullYear()}-${String(deadline.getMonth() + 1).padStart(2, "0")}-${String(deadline.getDate()).padStart(2, "0")}`;
+  const goal = { id: id(), title: "Complete a 10K", description: "Train with patience and consistency.", deadline: date, totalUnits: 16, xpPerUnit: 30, stat: "vitality" };
+  goal.units = splitGoal(goal);
+  fresh.goals.push(goal);
+  fresh.quests = [
+    { id: id(), title: "Move with intention", description: "A walk, run, or strength session.", xp: 25, gold: 8, stat: "vitality", kind: "core", done: false },
+    { id: id(), title: "Read 10 pages", description: "Feed the mind before the scroll.", xp: 20, gold: 5, stat: "intelligence", kind: "core", done: false },
+    { id: id(), title: "Make something", description: "Even 15 minutes counts.", xp: 15, gold: 4, stat: "creativity", kind: "bonus", done: false },
+  ];
+  fresh.items = [
+    { id: id(), name: "Unhurried coffee", description: "A quiet break with your favorite cup.", cost: 40, emoji: "☕" },
+    { id: id(), name: "New book", description: "Pick the one you've been eyeing.", cost: 180, emoji: "▤" },
+  ];
+  state = fresh;
+  persist();
+  renderApp();
+  showToast("Example loaded. Make it your own.");
+}
+
+function addRewardGold(cost) {
+  state.gold -= cost;
+  recordLog("shop", `Redeemed a reward for ${cost} G`, 0);
+}
+
+function openReview() {
+  const body = `<label class="field">What went well this week?<textarea name="wins" maxlength="500" rows="3" placeholder="Name the wins, even the small ones."></textarea></label>
+    <label class="field">What will you adjust?<textarea name="adjustment" maxlength="500" rows="3" placeholder="One thoughtful change for next week."></textarea></label>
+    <label class="field">One focus for next week<input name="focus" maxlength="100" placeholder="Your next clear"></label>`;
+  openDialog("Weekly review", body, "SAVE REVIEW", (data) => {
+    const week = weekKey(today());
+    state.reviews = state.reviews.filter((entry) => entry.week !== week);
+    state.reviews.unshift({ week, wins: String(data.get("wins") || "").trim(), adjustment: String(data.get("adjustment") || "").trim(), focus: String(data.get("focus") || "").trim(), at: new Date().toISOString() });
+    recordLog("review", "Completed weekly review");
+    persist();
+    renderApp();
+    showToast("Review saved. New week, fresh start.");
+  });
+}
+
+function exportData() {
+  const backup = clone(state);
+  backup.settings.lastBackupAt = new Date().toISOString();
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+  const link = document.createElement("a");
+  const fileUrl = URL.createObjectURL(blob);
+  link.href = fileUrl;
+  link.download = `hunter-system-backup-${today()}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(fileUrl), 1000);
+  state.settings.lastBackupAt = backup.settings.lastBackupAt;
+  persist();
+  renderApp();
+  showToast("Backup exported to this device.");
+}
+
+function importData(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.addEventListener("load", () => {
+    try {
+      const imported = validateImport(String(reader.result || ""));
+      if (!confirm("Import this backup and overwrite the data currently on this device?")) return;
+      state = imported;
+      persist();
+      renderApp();
+      showToast("Backup restored.");
+    } catch (error) {
+      showError(error);
+    }
+  });
+  reader.addEventListener("error", () => showToast("Could not read the selected backup file."), { once: true });
+  reader.readAsText(file);
+}
+
+function resetAll() {
+  openDialog("Erase all local data?", `<p class="danger-copy">This permanently deletes all progress saved in this browser. To confirm, type <strong>RESET</strong>.</p><label class="field">Confirmation<input name="confirmation" autocomplete="off" required></label>`, "ERASE EVERYTHING", (data) => {
+    if (String(data.get("confirmation") || "") !== "RESET") throw new Error("Type RESET exactly to confirm.");
+    localStorage.removeItem(STORAGE_KEY);
+    state = createInitialState();
+    renderApp();
+    showToast("Local data erased.");
+    setTimeout(() => openIntake(), 0);
+  }, { eyebrow: "IRREVERSIBLE ACTION" });
+}
+
+function handleAction(button) {
+  const action = button.dataset.action;
+  const targetId = button.dataset.id;
+  if (action === "close-dialog") dialog.close();
+  else if (action === "open-intake") openIntake(true);
+  else if (action === "example") loadExample();
+  else if (action === "add-quest") addQuest(button.dataset.kind || "core");
+  else if (action === "edit-quest") {
+    const quest = state.quests.find((entry) => entry.id === targetId);
+    if (quest) addQuest(quest.kind, quest);
+  } else if (action === "toggle-quest") {
+    const quest = state.quests.find((entry) => entry.id === targetId);
+    if (quest) toggleQuest(quest);
+  } else if (action === "add-goal") addGoal();
+  else if (action === "edit-goal") {
+    const goal = state.goals.find((entry) => entry.id === targetId);
+    if (goal) addGoal(goal);
+  } else if (action === "toggle-unit") {
+    const goal = state.goals.find((entry) => entry.id === button.dataset.goal);
+    const unit = goal?.units.find((entry) => entry.id === targetId);
+    if (!unit) return;
+    if (!unit.done) {
+      snapshotForUndo();
+      beginActiveDay();
+      unit.done = true;
+      const reward = { xp: unit.xp, gold: 0, stat: unit.stat };
+      state.xp += reward.xp;
+      state.stats[reward.stat] = (state.stats[reward.stat] || 0) + reward.xp;
+      currentDayRecord().clears += 1;
+      recordLog("dungeon", `${goal.title}: ${unit.title}`, reward.xp);
+      persist();
+      renderApp();
+      showUndoToast(`+${reward.xp} XP · milestone cleared`);
+    } else {
+      snapshotForUndo();
+      unit.done = false;
+      state.xp = Math.max(0, state.xp - unit.xp);
+      state.stats[unit.stat] = Math.max(0, (state.stats[unit.stat] || 0) - unit.xp);
+      const day = state.days.find((entry) => entry.date === today());
+      if (day) day.clears = Math.max(0, day.clears - 1);
+      const match = state.log.findIndex((entry) => entry.type === "dungeon" && entry.text === `${goal.title}: ${unit.title}` && entry.date === today());
+      if (match >= 0) state.log.splice(match, 1);
+      persist();
+      renderApp();
+      showUndoToast("Milestone unchecked.");
+    }
+  } else if (action === "add-item") addShopItem();
+  else if (action === "buy-item") {
+    const item = state.items.find((entry) => entry.id === targetId);
+    if (!item || state.gold < item.cost) return;
+    snapshotForUndo();
+    addRewardGold(item.cost);
+    persist();
+    renderApp();
+    showUndoToast(`Enjoy your ${item.name}!`);
+  } else if (action === "claim-boss") {
+    const week = button.dataset.week;
+    const counts = state.log.filter((entry) => entry.type === "quest" && entry.date && weekKey(entry.date) === week).length;
+    if (counts < (Number(state.settings.bossTarget) || 10) || (state.settings.bossClaims || []).includes(week)) return;
+    state.settings.bossClaims = [...(state.settings.bossClaims || []), week];
+    state.xp += 250;
+    state.gold += 100;
+    recordLog("boss", "Defeated the weekly boss", 250);
+    persist();
+    renderApp();
+    showToast("Weekly boss defeated! +250 XP · +100 G");
+  } else if (action === "edit-item") {
+    const item = state.items.find((entry) => entry.id === targetId);
+    if (item) addShopItem(item);
+  } else if (action === "review") openReview();
+  else if (action === "export") exportData();
+  else if (action === "import") importFile.click();
+  else if (action === "reset") resetAll();
+}
+
+function onAppClick(event) {
+  const button = event.target.closest("[data-action]");
+  if (!button) return;
+  event.preventDefault();
+  try {
+    handleAction(button);
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function initServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("./sw.js").then((registration) => {
+    if (registration.waiting) offerUpdate(registration.waiting);
+    registration.addEventListener("updatefound", () => {
+      const worker = registration.installing;
+      worker?.addEventListener("statechange", () => {
+        if (worker.state === "installed" && navigator.serviceWorker.controller) offerUpdate(worker);
+      });
+    });
+  }).catch((error) => console.error("Service worker registration failed.", error));
+  navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+}
+
+function offerUpdate(worker) {
+  showToast("Update ready.", "RELOAD", () => worker.postMessage({ type: "SKIP_WAITING" }));
+}
+
+function handleRollover() {
+  const key = today();
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  const changedTimezone = state.settings.lastTimezone && state.settings.lastTimezone !== timezone;
+  if (changedTimezone) {
+    state.settings.lastRolledDate = key;
+    state.settings.lastActiveDate = key;
+    state.settings.missedDaysCharged = 0;
+  }
+  const result = rollover(state, key);
+  state.settings.lastTimezone = timezone;
+  if (result.missedDays) showToast(`${result.penalty} XP penalty for ${result.missedDays} missed day${result.missedDays === 1 ? "" : "s"}.`);
+  persist();
+}
+
+try {
+  state = loadState();
+  handleRollover();
+  renderApp();
+  app.addEventListener("click", onAppClick);
+  dialog.addEventListener("click", (event) => {
+    if (event.target.closest('[data-action="close-dialog"]')) dialog.close();
+  });
+  window.addEventListener("hashchange", renderApp);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      handleRollover();
+      renderApp();
+    }
+  });
+  importFile.addEventListener("change", () => {
+    importData(importFile.files?.[0]);
+    importFile.value = "";
+  });
+  document.addEventListener("pointerdown", () => {
+    if (navigator.storage?.persist) navigator.storage.persist().then((persisted) => {
+      if (!persisted) console.info("Browser storage persistence was not granted.");
+    }).catch((error) => console.warn("Could not request persistent storage.", error));
+  }, { once: true, passive: true });
+  document.addEventListener("keydown", () => {
+    if (navigator.storage?.persist) navigator.storage.persist().then((persisted) => {
+      if (!persisted) console.info("Browser storage persistence was not granted.");
+    }).catch((error) => console.warn("Could not request persistent storage.", error));
+  }, { once: true });
+  initServiceWorker();
+  if (!state.onboardingComplete) openIntake();
+} catch (error) {
+  app.innerHTML = `<main class="fatal-error"><span class="rune">ᛉ</span><h1>System data unavailable</h1><p>${escapeHtml(error.message)}</p><a href="#settings" class="button button-outline">SETTINGS</a></main>`;
+}

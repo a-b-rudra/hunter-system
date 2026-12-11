@@ -1,0 +1,84 @@
+import { createInitialState, migrate } from "./rules.js";
+
+export const STORAGE_KEY = "hunter-system-v1";
+
+export function loadState(storage = localStorage) {
+  const raw = storage.getItem(STORAGE_KEY);
+  if (!raw) return createInitialState();
+  try {
+    const state = migrate(JSON.parse(raw));
+    if (JSON.stringify(state) !== raw) storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return state;
+  } catch (error) {
+    console.error("Hunter System data could not be loaded.", error);
+    throw new Error("Saved data is invalid. Export or reset it from Settings.");
+  }
+}
+
+export function saveState(state, storage = localStorage) {
+  const valid = migrate(state);
+  storage.setItem(STORAGE_KEY, JSON.stringify(valid));
+  return valid;
+}
+
+export function validateImport(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new TypeError("The selected file is not valid JSON.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new TypeError("Backup must be a JSON object.");
+  }
+  const version = Number(parsed.schemaVersion ?? 0);
+  if (version === 1) {
+    const requiredArrays = ["quests", "goals", "items", "days", "log", "reviews"];
+    const statNames = ["strength", "intelligence", "vitality", "discipline", "focus", "creativity"];
+    const validStat = (value) => statNames.includes(value);
+    const validDayKey = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const validQuest = (entry) => entry && typeof entry.id === "string" &&
+      typeof entry.title === "string" && Number.isFinite(entry.xp) &&
+      Number.isFinite(entry.gold) && ["core", "bonus"].includes(entry.kind) &&
+      validStat(entry.stat) && (entry.description === undefined || typeof entry.description === "string");
+    const validGoal = (entry) => entry && typeof entry.id === "string" &&
+      typeof entry.title === "string" && validDayKey(entry.deadline) &&
+      Array.isArray(entry.units) && entry.units.every((unit) =>
+        unit && typeof unit.id === "string" && typeof unit.title === "string" &&
+        Number.isFinite(unit.xp) && validStat(unit.stat) && typeof unit.done === "boolean");
+    const validItem = (entry) => entry && typeof entry.id === "string" &&
+      typeof entry.name === "string" && Number.isFinite(entry.cost) && entry.cost > 0;
+    const validDay = (entry) => entry && validDayKey(entry.date) &&
+      Number.isFinite(entry.clears) && entry.clears >= 0;
+    const validLog = (entry) => entry && typeof entry.id === "string" &&
+      validDayKey(entry.date) && typeof entry.type === "string" &&
+      typeof entry.text === "string" && Number.isFinite(entry.xp);
+    if (!parsed.profile || typeof parsed.profile !== "object" ||
+      typeof parsed.profile.name !== "string" ||
+      typeof parsed.profile.dreams !== "string" ||
+      !Number.isFinite(parsed.profile.hoursPerDay) ||
+      !parsed.stats || typeof parsed.stats !== "object" ||
+      !statNames.every((key) => Number.isFinite(parsed.stats[key])) ||
+      !requiredArrays.every((key) => Array.isArray(parsed[key])) ||
+      !parsed.quests.every(validQuest) ||
+      !parsed.goals.every(validGoal) ||
+      !parsed.items.every(validItem) ||
+      !parsed.days.every(validDay) ||
+      !parsed.log.every(validLog) ||
+      !parsed.reviews.every((entry) => entry && typeof entry.week === "string") ||
+      !parsed.settings || typeof parsed.settings !== "object" ||
+      (parsed.settings.lastRolledDate !== null && !validDayKey(parsed.settings.lastRolledDate)) ||
+      (parsed.settings.lastActiveDate !== null && !validDayKey(parsed.settings.lastActiveDate)) ||
+      (parsed.settings.lastBackupAt !== null &&
+        (typeof parsed.settings.lastBackupAt !== "string" || Number.isNaN(Date.parse(parsed.settings.lastBackupAt)))) ||
+      !Number.isFinite(parsed.xp) || parsed.xp < 0 ||
+      !Number.isFinite(parsed.gold) || parsed.gold < 0 ||
+      !Number.isFinite(parsed.streak) || parsed.streak < 0) {
+      throw new TypeError("This file is not a valid Hunter System backup.");
+    }
+  } else if (version !== 0 || !("profile" in parsed || "xp" in parsed || "goals" in parsed)) {
+    throw new TypeError("This file is not a valid Hunter System backup.");
+  }
+  const migrated = migrate(parsed);
+  return migrated;
+}
