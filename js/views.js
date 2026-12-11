@@ -1,9 +1,6 @@
-import { businessDayKey, levelFromXp, MISSION_PRESETS, rankForLevel, streakMultiplier, weekKey } from "./rules.js";
+import { businessDayKey, levelFromXp, MISSION_PRESETS, rankForLevel, STAT_GUIDE, streakMultiplier, weekKey } from "./rules.js";
 
-const STAT_LABELS = {
-  strength: "STR", intelligence: "INT", vitality: "VIT",
-  discipline: "DIS", focus: "FOC", creativity: "CRE",
-};
+const STAT_LABELS = Object.fromEntries(Object.entries(STAT_GUIDE).map(([key, stat]) => [key, stat.label]));
 
 export function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -18,8 +15,8 @@ function activeTab() {
 function nav(active) {
   const tabs = [
     ["home", "⌂", "Today"],
-    ["quests", "✦", "Quests"],
-    ["dungeons", "◈", "Dungeons"],
+    ["quests", "✦", "Missions"],
+    ["dungeons", "◈", "Goals"],
     ["shop", "◇", "Shop"],
     ["log", "≋", "Log"],
     ["settings", "⚙", "Settings"],
@@ -28,6 +25,10 @@ function nav(active) {
     `<a class="nav-link ${active === id ? "active" : ""}" href="#${id}" ${active === id ? 'aria-current="page"' : ""}>
       <span class="nav-icon" aria-hidden="true">${icon}</span><span>${label}</span>
     </a>`).join("")}</nav>`;
+}
+
+function helpButton() {
+  return `<button class="help-fab" type="button" data-action="open-help" aria-label="Open help and glossary">?</button>`;
 }
 
 function topbar(state) {
@@ -50,9 +51,10 @@ function backupBanner(state) {
 }
 
 function statCards(state) {
-  return `<section class="stat-grid" aria-label="Hunter stats">${Object.entries(STAT_LABELS).map(([key, short]) => `
-    <article class="stat-chip"><span class="stat-code">${short}</span><strong>${state.stats[key] || 0}</strong><span class="stat-label">${key}</span>
-    <span class="stat-line"><i style="width:${Math.min(100, Math.log10((state.stats[key] || 0) + 1) * 28)}%"></i></span></article>`).join("")}</section>`;
+  return `<section class="stat-grid" aria-label="Hunter stats">${Object.entries(STAT_GUIDE).map(([key, stat]) => `
+    <button class="stat-chip" type="button" data-action="stat-help" data-stat="${key}" aria-label="${stat.label}: ${stat.meaning}. Tap to learn what raises it.">
+      <span class="stat-icon" aria-hidden="true">${stat.icon}</span><span class="stat-label">${stat.label}</span><strong>${state.stats[key] || 0}</strong><span class="stat-meaning">${stat.meaning}</span>
+      <span class="stat-line"><i style="width:${Math.min(100, Math.log10((state.stats[key] || 0) + 1) * 28)}%"></i></span></button>`).join("")}</section>`;
 }
 
 function weekCounts(state) {
@@ -104,7 +106,7 @@ function todayPage(state) {
 
 const INTRO_STEPS = [
   { title: "A small system for real life", text: "Choose a few actions that matter to you. Hunter System keeps your progress on this device and helps you build a steady routine.", icon: "ᛉ" },
-  { title: "Every clear earns XP", text: "Complete a mission to earn XP and grow a stat. XP raises your level. Completing missions on consecutive days adds a small streak bonus.", icon: "✦" },
+  { title: "Every completed mission earns XP", text: "Complete a mission to earn XP and grow a stat. XP raises your level. Completing missions on consecutive days adds a small streak bonus.", icon: "✦" },
   { title: "Start with today's missions", text: "Must-do missions are your daily priorities. Extra missions are optional. Start with one small action; you can edit or add more later.", icon: "◷" },
   { title: "Missed days are recoverable", text: "With Standard rules, a missed day costs 5 XP (up to 50). One missed day preserves your streak; two or more reset it. You can choose a gentler setting later.", icon: "◇" },
 ];
@@ -135,21 +137,21 @@ function setupWizard(state, selectedArea, setupName) {
 }
 
 function questCard(quest) {
-  return `<article class="quest-card ${quest.done ? "is-done" : ""}"><button class="quest-check" data-action="toggle-quest" data-id="${escapeHtml(quest.id)}" aria-label="${quest.done ? "Unclear" : "Clear"} ${escapeHtml(quest.title)}" aria-pressed="${Boolean(quest.done)}">${quest.done ? "✓" : ""}</button>
-    <div class="quest-main"><div class="quest-title-row"><h3>${escapeHtml(quest.title)}</h3><span class="quest-kind">${quest.kind === "bonus" ? "BONUS" : "CORE"}</span></div><p>${escapeHtml(quest.description || "A step toward your next rank.")}</p><div class="quest-reward"><span>✦ ${quest.xp} XP</span><span>◇ ${quest.gold} G</span><span>${(STAT_LABELS[quest.stat] || "DIS")} +</span></div></div>
+  return `<article class="quest-card ${quest.done ? "is-done" : ""}"><button class="quest-check" data-action="toggle-quest" data-id="${escapeHtml(quest.id)}" aria-label="${quest.done ? "Uncomplete" : "Complete"} ${escapeHtml(quest.title)}" aria-pressed="${Boolean(quest.done)}">${quest.done ? "✓" : ""}</button>
+    <div class="quest-main"><div class="quest-title-row"><h3>${escapeHtml(quest.title)}</h3><span class="quest-kind">${quest.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span></div><p>${escapeHtml(quest.description || "A step toward your next level.")}</p><div class="quest-reward"><span>✦ ${quest.xp} XP</span><span>◇ ${quest.gold} coins</span><span>${STAT_LABELS[quest.stat] || "Discipline"} +</span></div></div>
     <button class="icon-button" data-action="edit-quest" data-id="${escapeHtml(quest.id)}" aria-label="Edit ${escapeHtml(quest.title)}">···</button></article>`;
 }
 
 function questsPage(state) {
   const core = state.quests.filter((quest) => quest.kind !== "bonus");
   const bonus = state.quests.filter((quest) => quest.kind === "bonus");
-  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">DAILY PROTOCOL</p><h1>Quests<span class="title-dot">.</span></h1><p>Small wins compound into extraordinary change.</p></div><button class="button button-primary" data-action="add-quest">＋ NEW QUEST</button></div>
+  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">TODAY'S PLAN</p><h1>Missions<span class="title-dot">.</span></h1><p>Choose a few clear actions for today.</p></div><button class="button button-primary" data-action="add-quest">＋ ADD MISSION</button></div>
     <div class="quest-summary"><span><b>${state.quests.filter((q) => q.done).length}</b> completed</span><span>${state.streak} day streak</span><span>${streakMultiplier(state.streak).toFixed(2)}× XP</span></div>
-    <div class="section-heading"><div><p class="eyebrow">NON-NEGOTIABLES</p><h2>Core quests</h2></div><span class="muted">${core.filter((q) => q.done).length}/${core.length} CLEAR</span></div>
-    <div class="quest-list">${core.length ? core.map(questCard).join("") : `<div class="empty-inline"><span>✦</span><p>No core quests yet. Add one repeatable action.</p></div>`}</div>
-    <div class="section-heading bonus-heading"><div><p class="eyebrow">EXTRA CREDIT</p><h2>Bonus quests</h2></div><button class="text-link" data-action="add-quest" data-kind="bonus">＋ ADD BONUS</button></div>
-    <div class="quest-list">${bonus.length ? bonus.map(questCard).join("") : `<div class="empty-inline"><span>◇</span><p>Bonus quests are optional. Add one when you're ready.</p></div>`}</div>
-    <section class="panel penalty-note"><span class="note-icon">!</span><p><strong>Missed a day?</strong> The system deducts 5 XP per missed day, up to 50 XP. A single missed day preserves your streak; two or more resets it.</p></section>
+    <div class="section-heading"><div><p class="eyebrow">PRIORITIES</p><h2>Must-do missions</h2></div><span class="muted">${core.filter((q) => q.done).length}/${core.length} done</span></div>
+    <div class="quest-list">${core.length ? core.map(questCard).join("") : `<div class="empty-inline"><span>✦</span><p>No must-do missions yet. Add one small daily action.</p></div>`}</div>
+    <div class="section-heading bonus-heading"><div><p class="eyebrow">OPTIONAL</p><h2>Extra missions</h2></div><button class="text-link" data-action="add-quest" data-kind="bonus">＋ ADD EXTRA</button></div>
+    <div class="quest-list">${bonus.length ? bonus.map(questCard).join("") : `<div class="empty-inline"><span>◇</span><p>Extra missions are optional. Add one when you're ready.</p></div>`}</div>
+    <section class="panel penalty-note"><span class="note-icon">!</span><p><strong>Missed a day?</strong> With Standard rules, a missed day costs 5 XP, up to 50 XP. One missed day preserves your streak; two or more reset it. Open help for details.</p></section>
   </main>`;
 }
 
@@ -157,53 +159,55 @@ function dungeonCard(goal) {
   const units = goal.units || [];
   const complete = units.filter((unit) => unit.done).length;
   const percent = units.length ? Math.round(complete / units.length * 100) : 0;
-  return `<article class="dungeon-card"><div class="dungeon-top"><span class="dungeon-glyph">◈</span><span class="dungeon-status">${complete === units.length && units.length ? "CLEARED" : "ACTIVE GATE"}</span><button class="icon-button" data-action="edit-goal" data-id="${escapeHtml(goal.id)}" aria-label="Edit ${escapeHtml(goal.title)}">···</button></div>
-    <h3>${escapeHtml(goal.title)}</h3><p>${escapeHtml(goal.description || "A long-term objective.")}</p><div class="dungeon-meta"><span>DEADLINE <b>${escapeHtml(goal.deadline || "Open")}</b></span><span>${units.length} MILESTONES</span></div>
+  return `<article class="dungeon-card"><div class="dungeon-top"><span class="dungeon-glyph">◈</span><span class="dungeon-status">${complete === units.length && units.length ? "COMPLETE" : "ACTIVE GOAL"}</span><button class="icon-button" data-action="edit-goal" data-id="${escapeHtml(goal.id)}" aria-label="Edit ${escapeHtml(goal.title)}">···</button></div>
+    <h3>${escapeHtml(goal.title)}</h3><p>${escapeHtml(goal.description || "A long-term objective.")}</p><div class="dungeon-meta"><span>DEADLINE <b>${escapeHtml(goal.deadline || "Open")}</b></span><span>${units.length} STEPS</span></div>
     <div class="progress-track dungeon-progress"><span style="width:${percent}%"></span></div><div class="dungeon-footer"><span>${complete} / ${units.length} complete</span><span>${percent}%</span></div>
     <div class="milestone-list">${units.map((unit) => `<button class="milestone ${unit.done ? "done" : ""}" data-action="toggle-unit" data-goal="${escapeHtml(goal.id)}" data-id="${escapeHtml(unit.id)}" aria-pressed="${Boolean(unit.done)}"><span>${unit.done ? "✓" : "○"}</span><span>${escapeHtml(unit.title)}</span><small>+${unit.xp} XP</small></button>`).join("")}</div></article>`;
 }
 
 function dungeonsPage(state) {
-  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">LONG-RANGE MISSIONS</p><h1>Dungeons<span class="title-dot">.</span></h1><p>Break the impossible into the next possible step.</p></div><button class="button button-primary" data-action="add-goal">＋ NEW DUNGEON</button></div>
-    ${state.goals.length ? `<div class="dungeon-grid">${state.goals.map(dungeonCard).join("")}</div>` : `<section class="empty-card"><span class="empty-rune">◈</span><h2>No active gates.</h2><p>Capture a goal with a deadline. The system will split it into milestones.</p><button class="button button-primary" data-action="add-goal">CREATE A DUNGEON</button><button class="button button-quiet" data-action="example">LOAD EXAMPLE</button></section>`}
+  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">LONG-TERM PLAN</p><h1>Long goals<span class="title-dot">.</span></h1><p>Dungeons are flavor for a goal you work on over time.</p></div><button class="button button-primary" data-action="add-goal">＋ ADD GOAL</button></div>
+    ${state.goals.length ? `<div class="dungeon-grid">${state.goals.map(dungeonCard).join("")}</div>` : `<section class="empty-card"><span class="empty-rune">◈</span><h2>No long goals yet.</h2><p>Set a goal and deadline. We'll divide it into smaller steps.</p><button class="button button-primary" data-action="add-goal">CREATE A LONG GOAL</button><button class="button button-quiet" data-action="example">LOAD EXAMPLE</button></section>`}
   </main>`;
 }
 
 function shopPage(state) {
   const items = state.items.length ? state.items : [];
-  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">REWARD EXCHANGE</p><h1>Gold shop<span class="title-dot">.</span></h1><p>Trade earned gold for something that matters to you.</p></div><div class="gold-balance"><span>YOUR BALANCE</span><strong>◇ ${state.gold}</strong></div></div>
-    <div class="shop-toolbar"><p>Rewards are real-world treats you choose for yourself.</p><button class="button button-outline" data-action="add-item">＋ ADD REWARD</button></div>
-    ${items.length ? `    <div class="shop-grid">${items.map((item) => `<article class="shop-card"><button class="icon-button shop-edit" data-action="edit-item" data-id="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">···</button><span class="shop-art">${escapeHtml(item.emoji || "✧")}</span><p class="eyebrow">PERSONAL REWARD</p><h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.description || "A well-earned reward.")}</p><div class="shop-buy"><strong>◇ ${item.cost} G</strong><button class="button button-small" data-action="buy-item" data-id="${escapeHtml(item.id)}" ${state.gold < item.cost ? "disabled" : ""}>REDEEM</button></div></article>`).join("")}</div>` : `<section class="empty-card"><span class="empty-rune">◇</span><h2>Your rewards, your rules.</h2><p>Add rewards you genuinely look forward to.</p><button class="button button-primary" data-action="add-item">CREATE FIRST REWARD</button></section>`}
+  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">REWARDS</p><h1>Reward shop<span class="title-dot">.</span></h1><p>Trade coins for a treat you choose for yourself.</p></div><div class="gold-balance"><span>YOUR COINS</span><strong>◇ ${state.gold}</strong></div></div>
+    <div class="shop-toolbar"><p>Choose a real-world reward you'll look forward to.</p><button class="button button-outline" data-action="add-item">＋ ADD REWARD</button></div>
+    ${items.length ? `    <div class="shop-grid">${items.map((item) => `<article class="shop-card"><button class="icon-button shop-edit" data-action="edit-item" data-id="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">···</button><span class="shop-art">${escapeHtml(item.emoji || "✧")}</span><p class="eyebrow">PERSONAL REWARD</p><h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.description || "A well-earned reward.")}</p><div class="shop-buy"><strong>◇ ${item.cost} coins</strong><button class="button button-small" data-action="buy-item" data-id="${escapeHtml(item.id)}" ${state.gold < item.cost ? "disabled" : ""}>GET REWARD</button></div></article>`).join("")}</div>` : `<section class="empty-card"><span class="empty-rune">◇</span><h2>Your rewards, your rules.</h2><p>Add rewards you genuinely look forward to.</p><button class="button button-primary" data-action="add-item">CREATE FIRST REWARD</button></section>`}
   </main>`;
 }
 
 function logPage(state) {
   const records = state.log;
-  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">HUNTER RECORD</p><h1>Activity log<span class="title-dot">.</span></h1><p>Every clear, every lesson, all in one place.</p></div><span class="record-count">${records.length} ENTRIES</span></div>
-    ${records.length ? `<div class="timeline">${records.map((item) => `<article class="timeline-entry"><span class="timeline-mark ${item.type === "penalty" ? "negative" : ""}">${item.type === "penalty" ? "!" : "✦"}</span><div><div class="timeline-title"><strong>${escapeHtml(item.text)}</strong><time>${escapeHtml(item.date || "")}</time></div><span class="timeline-type">${escapeHtml(item.type || "system").toUpperCase()}</span></div><span class="timeline-xp ${(item.xp || 0) < 0 ? "negative-text" : ""}">${item.xp ? `${item.xp > 0 ? "+" : ""}${item.xp} XP` : ""}</span></article>`).join("")}</div>` : `<section class="empty-card"><span class="empty-rune">≋</span><h2>Your story starts here.</h2><p>Quest clears, rewards, and penalties will appear in this record.</p><a class="button button-outline" href="#quests">OPEN QUESTS</a></section>`}
+  const typeNames = { quest: "Mission", dungeon: "Long goal", boss: "Weekly challenge", shop: "Reward", review: "Review", penalty: "Missed-day penalty" };
+  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">YOUR ACTIVITY</p><h1>Activity log<span class="title-dot">.</span></h1><p>Your completed missions, rewards, and changes.</p></div><span class="record-count">${records.length} ENTRIES</span></div>
+    ${records.length ? `<div class="timeline">${records.map((item) => `<article class="timeline-entry"><span class="timeline-mark ${item.type === "penalty" ? "negative" : ""}">${item.type === "penalty" ? "!" : "✦"}</span><div><div class="timeline-title"><strong>${escapeHtml(item.text)}</strong><time>${escapeHtml(item.date || "")}</time></div><span class="timeline-type">${escapeHtml(typeNames[item.type] || item.type || "Activity")}</span></div><span class="timeline-xp ${(item.xp || 0) < 0 ? "negative-text" : ""}">${item.xp ? `${item.xp > 0 ? "+" : ""}${item.xp} XP` : ""}</span></article>`).join("")}</div>` : `<section class="empty-card"><span class="empty-rune">≋</span><h2>Your activity starts here.</h2><p>Completed missions, rewards, and changes will appear here.</p><a class="button button-outline" href="#quests">SEE MISSIONS</a></section>`}
   </main>`;
 }
 
 function settingsPage(state, storageInfo) {
   const backupDate = state.settings.lastBackupAt ? new Date(state.settings.lastBackupAt).toLocaleString() : "No backup yet";
-  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">SYSTEM CONFIGURATION</p><h1>Settings<span class="title-dot">.</span></h1><p>Your data stays on this device. Nothing is sent to a server.</p></div></div>
+  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">YOUR SETTINGS</p><h1>Settings<span class="title-dot">.</span></h1><p>Your data stays on this device. Nothing is sent to a server.</p></div></div>
     <section class="settings-grid"><article class="panel settings-card"><p class="eyebrow">DATA & PRIVACY</p><h2>Your data, under your control.</h2><p>Hunter System stores all progress in this browser on this device. Export regularly so you can restore it later.</p>
       <div class="setting-row"><div><strong>Last backup</strong><span>${escapeHtml(backupDate)}</span></div><button class="button button-outline" data-action="export">EXPORT JSON</button></div>
       <div class="setting-row"><div><strong>Restore backup</strong><span>Import a Hunter System JSON file.</span></div><button class="button button-outline" data-action="import">IMPORT JSON</button></div>
       <div class="setting-row"><div><strong>Browser storage</strong><span>${escapeHtml(storageInfo)}</span></div><span class="local-badge">ON DEVICE</span></div>
     </article>
     <article class="panel settings-card"><p class="eyebrow">HELP</p><h2>Want a quick refresher?</h2><p>Review how missions, XP, streaks, and missed days work.</p><button class="button button-outline" data-action="open-intro">REOPEN INTRO</button></article>
-    <article class="panel settings-card"><p class="eyebrow">PLAYER PROFILE</p><h2>${escapeHtml(state.profile.name || "New Hunter")}</h2><p>${escapeHtml(state.profile.dreams || "No north star added yet.")}</p><div class="setting-row"><div><strong>Daily availability</strong><span>${state.profile.hoursPerDay || 1} hours per day</span></div><button class="button button-outline" data-action="open-intake">EDIT PROFILE</button></div></article>
-    <article class="panel settings-card danger-card"><p class="eyebrow">DANGER ZONE</p><h2>Reset all progress</h2><p>This erases this device's saved data. Export a backup first if you may want it later.</p><button class="button button-danger" data-action="reset">RESET ALL DATA</button></article>
+    <article class="panel settings-card"><p class="eyebrow">PROFILE</p><h2>${escapeHtml(state.profile.name || "Hunter")}</h2><p>${escapeHtml(state.profile.dreams || "No personal goal added yet.")}</p><div class="setting-row"><div><strong>Daily time available</strong><span>${state.profile.hoursPerDay || 1} hours per day</span></div><button class="button button-outline" data-action="open-intake">EDIT PROFILE</button></div></article>
+    <article class="panel settings-card stats-settings"><p class="eyebrow">YOUR PROGRESS</p><h2>Stats</h2><p>Each stat reflects the kind of effort behind your missions. Tap one to learn more.</p>${statCards(state)}</article>
+    <article class="panel settings-card danger-card"><p class="eyebrow">DATA CONTROL</p><h2>Reset all progress</h2><p>This erases this device's saved data. Export a backup first if you may want it later.</p><button class="button button-danger" data-action="reset">RESET ALL DATA</button></article>
     </section><p class="privacy-footnote"><span>◉</span> PRIVATE BY DESIGN <i></i> NO ACCOUNTS <i></i> NO TRACKING</p>
   </main>`;
 }
 
 export function render(state, storageInfo = "Checking…", experience = {}) {
-  if (experience.showIntro) return introView(experience.introStep);
-  if (!state.setupComplete) return setupWizard(state, experience.selectedLifeArea, experience.setupName);
+  if (experience.showIntro) return `${introView(experience.introStep)}${helpButton()}`;
+  if (!state.setupComplete) return `${setupWizard(state, experience.selectedLifeArea, experience.setupName)}${helpButton()}`;
   const active = activeTab();
   const pages = { home: todayPage(state), quests: questsPage(state), dungeons: dungeonsPage(state), shop: shopPage(state), log: logPage(state), settings: settingsPage(state, storageInfo) };
   const view = pages[active] || pages.home;
-  return `${topbar(state)}${view}${nav(pages[active] ? active : "home")}`;
+  return `${topbar(state)}${view}${nav(pages[active] ? active : "home")}${helpButton()}`;
 }

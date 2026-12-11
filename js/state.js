@@ -69,6 +69,7 @@ export function validateImport(text) {
       !parsed.log.every(validLog) ||
       !parsed.reviews.every((entry) => entry && typeof entry.week === "string") ||
       !parsed.settings || typeof parsed.settings !== "object" ||
+      (version >= 3 && typeof parsed.settings.helpHintSeen !== "boolean") ||
       (parsed.settings.lastRolledDate !== null && !validDayKey(parsed.settings.lastRolledDate)) ||
       (parsed.settings.lastActiveDate !== null && !validDayKey(parsed.settings.lastActiveDate)) ||
       (parsed.settings.lastBackupAt !== null &&

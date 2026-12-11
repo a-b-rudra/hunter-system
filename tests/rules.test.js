@@ -89,7 +89,7 @@ test("week key uses Monday and handles a Sunday/Monday boundary", () => {
 
 test("migration upgrades a legacy document and rejects future schemas", () => {
   const state = migrate({ xp: 10 });
-  assert.equal(state.schemaVersion, 2);
+  assert.equal(state.schemaVersion, 3);
   assert.deepEqual(state.profile, { name: "", dreams: "", hoursPerDay: 1, lifeArea: "" });
   assert.throws(() => migrate({ schemaVersion: 999 }), /newer app version/);
 });
@@ -105,7 +105,7 @@ test("schema migration preserves saved progress and skips first-run setup for ex
   saved.gold = 12;
   saved.quests = [{ id: "saved-quest", title: "Read", xp: 20, done: true }];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 2);
+  assert.equal(upgraded.schemaVersion, 3);
   assert.equal(upgraded.setupComplete, true);
   assert.equal(upgraded.introComplete, true);
   assert.equal(upgraded.profile.lifeArea, "");
@@ -132,7 +132,7 @@ test("day distance uses calendar dates rather than fixed local milliseconds", ()
 });
 
 test("import validation accepts current and migratable backups, rejects invalid JSON shapes", () => {
-  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 2);
+  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 3);
   assert.equal(validateImport(JSON.stringify({ xp: 10 })).xp, 10);
   assert.throws(() => validateImport('{"schemaVersion":1}'), /valid Hunter System backup/);
   assert.throws(() => validateImport("[]"), /JSON object/);

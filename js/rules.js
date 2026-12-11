@@ -1,6 +1,15 @@
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const DAILY_PENALTY = 5;
 export const PENALTY_CAP = 50;
+
+export const STAT_GUIDE = {
+  strength: { label: "Strength", icon: "💪", meaning: "Physical effort", raises: "Strength missions like training, movement, and physical practice." },
+  intelligence: { label: "Intelligence", icon: "▤", meaning: "Learning and practice", raises: "Learning missions like study, reading, and skill practice." },
+  vitality: { label: "Vitality", icon: "♥", meaning: "Health and recovery", raises: "Wellbeing missions like movement, rest, and recovery." },
+  discipline: { label: "Discipline", icon: "◷", meaning: "Steady follow-through", raises: "Missions that build consistency, routines, and follow-through." },
+  focus: { label: "Focus", icon: "◎", meaning: "Undivided attention", raises: "Missions that need concentration or uninterrupted work." },
+  creativity: { label: "Creativity", icon: "✧", meaning: "Making new things", raises: "Creative missions like writing, design, and making." },
+};
 
 export const MISSION_PRESETS = [
   {
@@ -139,10 +148,11 @@ export function migrate(input) {
   migrated.introComplete = typeof migrated.introComplete === "boolean" ? migrated.introComplete : Boolean(migrated.onboardingComplete);
   migrated.settings = {
     lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastTimezone: null, missedDaysCharged: 0,
-    bossTarget: 10, bossClaims: [],
+    bossTarget: 10, bossClaims: [], helpHintSeen: false,
     ...(migrated.settings && typeof migrated.settings === "object" ? migrated.settings : {}),
   };
   if (!Array.isArray(migrated.settings.bossClaims)) migrated.settings.bossClaims = [];
+  if (typeof migrated.settings.helpHintSeen !== "boolean") migrated.settings.helpHintSeen = false;
   return migrated;
 }
 
@@ -160,7 +170,7 @@ export function createInitialState() {
     days: [],
     log: [],
     reviews: [],
-    settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastTimezone: null, missedDaysCharged: 0 },
+    settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastTimezone: null, missedDaysCharged: 0, helpHintSeen: false },
     onboardingComplete: false,
     setupComplete: false,
     introComplete: false,

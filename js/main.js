@@ -1,4 +1,4 @@
-import { applyQuestReward, businessDayKey, createInitialState, daysBetween, MISSION_PRESETS, rollover, SCHEMA_VERSION, undoQuestReward, weekKey } from "./rules.js";
+import { applyQuestReward, businessDayKey, createInitialState, daysBetween, MISSION_PRESETS, rollover, SCHEMA_VERSION, STAT_GUIDE, undoQuestReward, weekKey } from "./rules.js";
 import { loadState, saveState, STORAGE_KEY, validateImport } from "./state.js";
 import { splitGoal } from "./chunker.js";
 import { escapeHtml, render } from "./views.js";
@@ -74,6 +74,13 @@ function showUndoToast(message) {
   });
 }
 
+function offerHelpHint() {
+  if (!state.setupComplete || state.settings.helpHintSeen) return;
+  state.settings.helpHintSeen = true;
+  persist();
+  setTimeout(() => showToast("Tip: tap ? on any screen for plain-language help."), 1200);
+}
+
 function showError(error) {
   showToast(error instanceof Error ? error.message : "Something went wrong.");
 }
@@ -121,7 +128,7 @@ function toggleQuest(quest) {
     delete quest.lastReward;
     persist();
     renderApp();
-    showUndoToast("Quest unchecked.");
+    showUndoToast("Mission unchecked.");
     return;
   }
 
@@ -144,11 +151,11 @@ function toggleQuest(quest) {
   persist();
   renderApp();
   if (navigator.vibrate) navigator.vibrate(24);
-  showUndoToast(`+${reward.xp} XP · +${reward.gold} G`);
+  showUndoToast(`+${reward.xp} XP · +${reward.gold} coins`);
 }
 
 function openDialog(title, body, submitLabel, onSubmit, options = {}) {
-  dialog.innerHTML = `<form method="dialog" class="modal-form" id="modal-form"><div class="modal-head"><div><p class="eyebrow">${escapeHtml(options.eyebrow || "SYSTEM PROMPT")}</p><h2 id="dialog-title">${escapeHtml(title)}</h2></div><button class="icon-button" type="button" data-action="close-dialog" aria-label="Close dialog">×</button></div>${body}<div class="modal-actions"><button class="button button-quiet" value="cancel" type="button" data-action="close-dialog">CANCEL</button><button class="button button-primary" type="submit">${escapeHtml(submitLabel)}</button></div></form>`;
+  dialog.innerHTML = `<form method="dialog" class="modal-form" id="modal-form"><div class="modal-head"><div><p class="eyebrow">${escapeHtml(options.eyebrow || "DETAILS")}</p><h2 id="dialog-title">${escapeHtml(title)}</h2></div><button class="icon-button" type="button" data-action="close-dialog" aria-label="Close dialog">×</button></div>${body}<div class="modal-actions"><button class="button button-quiet" value="cancel" type="button" data-action="close-dialog">CLOSE</button><button class="button button-primary" type="submit">${escapeHtml(submitLabel)}</button></div></form>`;
   dialog.showModal();
   const form = dialog.querySelector("#modal-form");
   form.addEventListener("submit", (event) => {
@@ -162,24 +169,47 @@ function openDialog(title, body, submitLabel, onSubmit, options = {}) {
   });
 }
 
+function openHelp() {
+  const terms = [
+    ["XP", "Experience points earned by completing missions. XP raises your level."],
+    ["Level and rank", "Your level grows as you earn XP. Rank is a themed badge for level milestones."],
+    ["Streak", "The number of consecutive days you complete a mission. A longer streak adds a small XP bonus."],
+    ["Must-do (Core)", "A daily priority. You decide what counts as essential."],
+    ["Extra (Bonus)", "An optional mission for days when you have more time."],
+    ["Long goal (Dungeon)", "A bigger goal with a deadline, divided into smaller steps."],
+    ["Weekly challenge (Boss)", "A weekly target that rewards you when you reach it."],
+    ["Coins (Gold)", "A reward balance earned from missions and spent in the shop."],
+    ["Stats", "Six areas that show what kind of effort your missions build. Choose a stat when you create a mission."],
+    ["Missed days", "Standard rules remove 5 XP per missed day, up to 50. One missed day preserves your streak; two or more reset it."],
+  ];
+  const body = `<dl class="help-glossary">${terms.map(([term, meaning]) => `<div><dt>${escapeHtml(term)}</dt><dd>${escapeHtml(meaning)}</dd></div>`).join("")}</dl><p class="form-note">Your progress is stored only in this browser on this device.</p>`;
+  openDialog("Quick help", body, "CLOSE HELP", () => {}, { eyebrow: "PLAIN-LANGUAGE GUIDE" });
+}
+
+function openStatHelp(statKey) {
+  const stat = STAT_GUIDE[statKey];
+  if (!stat) throw new Error("That stat is not available.");
+  openDialog(stat.label, `<p class="stat-help-meaning">${escapeHtml(stat.meaning)}.</p><p>${escapeHtml(stat.raises)}</p>`, "GOT IT", () => {}, { eyebrow: "WHAT THIS STAT MEANS" });
+}
+
 function openIntake(editing = false) {
   const profile = state.profile;
   const goalFields = editing ? "" : `<div class="field-row"><label class="field">First goal deadline<input type="date" name="deadline" value="${escapeHtml(state.goals[0]?.deadline || "")}"></label>
       <label class="field">Goal units<input type="number" name="totalUnits" min="1" value="${Number(state.goals[0]?.totalUnits) || 12}" required></label></div>
     <label class="field">First goal <span class="optional">OPTIONAL</span><input name="goalTitle" maxlength="80" value="${escapeHtml(state.goals[0]?.title || "")}" placeholder="e.g. Run my first 10K"></label>
     <label class="field">Goal stat<input name="stat" value="${escapeHtml(state.goals[0]?.stat || "focus")}" list="stat-options"><datalist id="stat-options"><option value="strength"><option value="intelligence"><option value="vitality"><option value="discipline"><option value="focus"><option value="creativity"></datalist></label>`;
-  const body = `<label class="field">Hunter name<input name="name" maxlength="40" required value="${escapeHtml(profile.name)}" placeholder="What should we call you?"></label>
-    <label class="field">Your north star<textarea name="dreams" rows="2" maxlength="300" placeholder="What are you building toward?">${escapeHtml(profile.dreams)}</textarea></label>
-    <label class="field">Hours available / day<input type="number" name="hours" min="0.5" max="24" step="0.5" value="${Number(profile.hoursPerDay) || 1}" required></label>
+  const body = `<label class="field">Your name<input name="name" maxlength="40" required value="${escapeHtml(profile.name)}" placeholder="What should we call you?"></label>
+    <label class="field">What matters to you?<textarea name="dreams" rows="2" maxlength="300" placeholder="What are you building toward?">${escapeHtml(profile.dreams)}</textarea></label>
+    <label class="field">Daily time available<input type="number" name="hours" min="0.5" max="24" step="0.5" value="${Number(profile.hoursPerDay) || 1}" required></label>
     ${goalFields}
-    ${editing ? "" : `<p class="form-note">Your goal becomes a dungeon, divided into weekly milestones. Nothing leaves this device.</p>`}`;
-  openDialog(editing ? "Edit your profile" : "Awakening intake", body, editing ? "SAVE PROFILE" : "BEGIN", (data) => {
+    ${editing ? "" : `<p class="form-note">Your long goal is divided into smaller weekly steps. Nothing leaves this device.</p>`}`;
+  openDialog(editing ? "Edit your profile" : "Set up your profile", body, editing ? "SAVE PROFILE" : "BEGIN", (data) => {
     const name = String(data.get("name") || "").trim();
     if (!name) throw new Error("Please enter a Hunter name.");
     state.profile = { ...profile, name, dreams: String(data.get("dreams") || "").trim(), hoursPerDay: Number(data.get("hours")) || 1 };
     const title = String(data.get("goalTitle") || "").trim();
     const deadline = String(data.get("deadline") || "");
-    if (title && !deadline && !state.goals.length) throw new Error("Add a deadline for your first dungeon.");
+    if (title && !deadline && !state.goals.length) throw new Error("Add a deadline for your first long goal.");
     if (title && deadline && !state.goals.length) {
       const goal = {
         id: id(), title, description: state.profile.dreams, deadline,
@@ -225,6 +255,7 @@ function finishSetup() {
   location.hash = "#home";
   renderApp();
   showToast("Your first missions are ready.");
+  offerHelpHint();
 }
 
 function safeStat(value) {
@@ -234,20 +265,20 @@ function safeStat(value) {
 
 function addQuest(kind = "core", existing = null) {
   const quest = existing || { title: "", description: "", xp: 20, gold: 5, stat: "discipline", kind };
-  const body = `<label class="field">Quest name<input name="title" required maxlength="70" value="${escapeHtml(quest.title)}" placeholder="Read for 20 minutes"></label>
+  const body = `<label class="field">Mission name<input name="title" required maxlength="70" value="${escapeHtml(quest.title)}" placeholder="Read for 20 minutes"></label>
     <label class="field">Description<input name="description" maxlength="120" value="${escapeHtml(quest.description || "")}" placeholder="Optional reminder"></label>
-    <div class="field-row"><label class="field">XP<input name="xp" type="number" min="1" max="1000" value="${Number(quest.xp) || 20}" required></label><label class="field">Gold<input name="gold" type="number" min="0" max="1000" value="${Number(quest.gold) || 0}" required></label></div>
-    <div class="field-row"><label class="field">Type<select name="kind"><option value="core" ${quest.kind === "core" ? "selected" : ""}>Core</option><option value="bonus" ${quest.kind === "bonus" ? "selected" : ""}>Bonus</option></select></label><label class="field">Stat<select name="stat">${["strength", "intelligence", "vitality", "discipline", "focus", "creativity"].map((item) => `<option value="${item}" ${quest.stat === item ? "selected" : ""}>${item}</option>`).join("")}</select></label></div>
-    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this quest</label>` : ""}`;
-  openDialog(existing ? "Tune this quest" : "Create a quest", body, existing ? "SAVE QUEST" : "ADD QUEST", (data) => {
+    <div class="field-row"><label class="field">XP points<input name="xp" type="number" min="1" max="1000" value="${Number(quest.xp) || 20}" required></label><label class="field">Coins<input name="gold" type="number" min="0" max="1000" value="${Number(quest.gold) || 0}" required></label></div>
+    <div class="field-row"><label class="field">Mission type<select name="kind"><option value="core" ${quest.kind === "core" ? "selected" : ""}>Must-do</option><option value="bonus" ${quest.kind === "bonus" ? "selected" : ""}>Extra</option></select></label><label class="field">Stat<select name="stat">${Object.entries(STAT_GUIDE).map(([key, stat]) => `<option value="${key}" ${quest.stat === key ? "selected" : ""}>${stat.label}</option>`).join("")}</select></label></div>
+    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this mission</label>` : ""}`;
+  openDialog(existing ? "Edit this mission" : "Add a mission", body, existing ? "SAVE MISSION" : "ADD MISSION", (data) => {
     const title = String(data.get("title") || "").trim();
-    if (!title) throw new Error("Quest name can't be empty.");
+    if (!title) throw new Error("Mission name can't be empty.");
     if (existing && data.get("delete")) {
       snapshotForUndo();
       state.quests = state.quests.filter((entry) => entry.id !== existing.id);
       persist();
       renderApp();
-      showUndoToast("Quest deleted.");
+      showUndoToast("Mission deleted.");
       return;
     }
     const updated = { ...quest, title, description: String(data.get("description") || "").trim(), xp: Math.max(1, Number(data.get("xp")) || 1), gold: Math.max(0, Number(data.get("gold")) || 0), kind: data.get("kind"), stat: safeStat(data.get("stat")) };
@@ -255,29 +286,29 @@ function addQuest(kind = "core", existing = null) {
     else state.quests.push({ ...updated, id: id(), done: false });
     persist();
     renderApp();
-    showToast(existing ? "Quest updated." : "Quest added.");
+    showToast(existing ? "Mission updated." : "Mission added.");
   });
 }
 
 function addGoal(existing = null) {
   const goal = existing || { title: "", description: "", deadline: "", totalUnits: 12, xpPerUnit: 30, stat: "focus" };
-  const body = `<label class="field">Dungeon name<input name="title" required maxlength="80" value="${escapeHtml(goal.title)}" placeholder="e.g. Learn conversational Japanese"></label>
+  const body = `<label class="field">Goal name<input name="title" required maxlength="80" value="${escapeHtml(goal.title)}" placeholder="e.g. Learn conversational Japanese"></label>
     <label class="field">Why it matters<input name="description" maxlength="150" value="${escapeHtml(goal.description || "")}" placeholder="A short reminder of the bigger picture"></label>
-    <div class="field-row"><label class="field">Deadline<input type="date" name="deadline" value="${escapeHtml(goal.deadline)}" required></label><label class="field">Total units<input type="number" name="totalUnits" value="${Number(goal.totalUnits) || 1}" min="1" required></label></div>
-    <div class="field-row"><label class="field">XP / milestone<input type="number" name="xp" min="1" max="1000" value="${Number(goal.xpPerUnit) || 30}" required></label><label class="field">Stat<select name="stat">${["strength", "intelligence", "vitality", "discipline", "focus", "creativity"].map((item) => `<option value="${item}" ${goal.stat === item ? "selected" : ""}>${item}</option>`).join("")}</select></label></div>
-    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this dungeon</label>` : `<p class="form-note">Milestones are paced from your deadline: units ÷ weeks remaining, rounded up.</p>`}`;
-  openDialog(existing ? "Edit dungeon" : "Open a new dungeon", body, existing ? "SAVE DUNGEON" : "CREATE DUNGEON", (data) => {
+    <div class="field-row"><label class="field">Deadline<input type="date" name="deadline" value="${escapeHtml(goal.deadline)}" required></label><label class="field">Total steps<input type="number" name="totalUnits" value="${Number(goal.totalUnits) || 1}" min="1" required></label></div>
+    <div class="field-row"><label class="field">XP per step<input name="xp" type="number" min="1" max="1000" value="${Number(goal.xpPerUnit) || 30}" required></label><label class="field">Stat<select name="stat">${Object.entries(STAT_GUIDE).map(([key, stat]) => `<option value="${key}" ${goal.stat === key ? "selected" : ""}>${stat.label}</option>`).join("")}</select></label></div>
+    ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this long goal</label>` : `<p class="form-note">We'll set weekly steps from your deadline and total steps.</p>`}`;
+  openDialog(existing ? "Edit long goal" : "Add a long goal", body, existing ? "SAVE GOAL" : "CREATE GOAL", (data) => {
     if (existing && data.get("delete")) {
       snapshotForUndo();
       state.goals = state.goals.filter((entry) => entry.id !== existing.id);
       persist();
       renderApp();
-      showUndoToast("Dungeon deleted.");
+      showUndoToast("Long goal deleted.");
       return;
     }
     const title = String(data.get("title") || "").trim();
     const deadline = String(data.get("deadline") || "");
-    if (!title || !deadline) throw new Error("Enter a dungeon name and deadline.");
+    if (!title || !deadline) throw new Error("Enter a goal name and deadline.");
     const edited = { ...goal, title, description: String(data.get("description") || "").trim(), deadline, totalUnits: Math.max(1, Number(data.get("totalUnits")) || 1), xpPerUnit: Math.max(1, Number(data.get("xp")) || 1), stat: safeStat(data.get("stat")) };
     if (existing) {
       const priorDone = existing.units.filter((unit) => unit.done).map((unit) => unit.id);
@@ -291,7 +322,7 @@ function addGoal(existing = null) {
     }
     persist();
     renderApp();
-    showToast(existing ? "Dungeon updated." : "Dungeon opened.");
+    showToast(existing ? "Long goal updated." : "Long goal added.");
   });
 }
 
@@ -299,7 +330,7 @@ function addShopItem(existing = null) {
   const item = existing || { name: "", description: "", cost: 50, emoji: "✧" };
   const body = `<label class="field">Reward name<input name="name" required maxlength="50" value="${escapeHtml(item.name)}" placeholder="A slow Sunday morning"></label>
     <label class="field">Description<input name="description" maxlength="100" value="${escapeHtml(item.description || "")}" placeholder="Make it something you'll enjoy"></label>
-    <div class="field-row"><label class="field">Gold cost<input name="cost" type="number" min="1" max="10000" value="${Number(item.cost) || 50}" required></label><label class="field">Symbol<input name="emoji" maxlength="4" value="${escapeHtml(item.emoji || "✧")}"></label></div>
+    <div class="field-row"><label class="field">Coin cost<input name="cost" type="number" min="1" max="10000" value="${Number(item.cost) || 50}" required></label><label class="field">Symbol<input name="emoji" maxlength="4" value="${escapeHtml(item.emoji || "✧")}"></label></div>
     ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this reward</label>` : ""}`;
   openDialog(existing ? "Edit reward" : "Add a reward", body, existing ? "SAVE REWARD" : "ADD TO SHOP", (data) => {
     if (existing && data.get("delete")) {
@@ -326,6 +357,8 @@ function loadExample() {
   const fresh = createInitialState();
   fresh.profile = { name: "Aria", dreams: "Build a life with energy, focus, and room to create.", hoursPerDay: 2 };
   fresh.onboardingComplete = true;
+  fresh.setupComplete = true;
+  fresh.introComplete = true;
   fresh.settings.lastRolledDate = today();
   fresh.settings.lastActiveDate = today();
   const deadline = new Date();
@@ -351,7 +384,7 @@ function loadExample() {
 
 function addRewardGold(cost) {
   state.gold -= cost;
-  recordLog("shop", `Redeemed a reward for ${cost} G`, 0);
+  recordLog("shop", `Redeemed a reward for ${cost} coins`, 0);
 }
 
 function openReview() {
@@ -413,7 +446,6 @@ function resetAll() {
     state = createInitialState();
     renderApp();
     showToast("Local data erased.");
-    setTimeout(() => openIntake(), 0);
   }, { eyebrow: "IRREVERSIBLE ACTION" });
 }
 
@@ -435,7 +467,9 @@ function handleAction(button) {
     introVisible = true;
     introStep = 0;
     renderApp();
-  } else if (action === "close-dialog") dialog.close();
+  } else if (action === "open-help") openHelp();
+  else if (action === "stat-help") openStatHelp(button.dataset.stat);
+  else if (action === "close-dialog") dialog.close();
   else if (action === "open-intake") openIntake(true);
   else if (action === "example") loadExample();
   else if (action === "add-quest") addQuest(button.dataset.kind || "core");
@@ -464,7 +498,7 @@ function handleAction(button) {
       recordLog("dungeon", `${goal.title}: ${unit.title}`, reward.xp);
       persist();
       renderApp();
-      showUndoToast(`+${reward.xp} XP · milestone cleared`);
+      showUndoToast(`+${reward.xp} XP · step complete`);
     } else {
       snapshotForUndo();
       unit.done = false;
@@ -494,10 +528,10 @@ function handleAction(button) {
     state.settings.bossClaims = [...(state.settings.bossClaims || []), week];
     state.xp += 250;
     state.gold += 100;
-    recordLog("boss", "Defeated the weekly boss", 250);
+    recordLog("boss", "Completed the weekly challenge", 250);
     persist();
     renderApp();
-    showToast("Weekly boss defeated! +250 XP · +100 G");
+    showToast("Weekly challenge complete! +250 XP · +100 coins");
   } else if (action === "edit-item") {
     const item = state.items.find((entry) => entry.id === targetId);
     if (item) addShopItem(item);
@@ -586,6 +620,7 @@ try {
   initServiceWorker();
   setupNameDraft = state.profile.name || "";
   selectedLifeArea = state.profile.lifeArea || "career";
+  offerHelpHint();
 } catch (error) {
   app.innerHTML = `<main class="fatal-error"><span class="rune">ᛉ</span><h1>System data unavailable</h1><p>${escapeHtml(error.message)}</p><a href="#settings" class="button button-outline">SETTINGS</a></main>`;
 }
