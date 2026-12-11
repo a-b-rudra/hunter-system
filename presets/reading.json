@@ -1,0 +1,22 @@
+{
+  "id": "reading",
+  "version": 1,
+  "name": "Reading",
+  "icon": "▣",
+  "description": "Read a little and keep one idea.",
+  "stat": "MIND",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Read 20 pages", "tier": "medium", "core": true, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 25, "unit": "pages" },
+    { "name": "Note one idea", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 5 }
+  ],
+  "goals": [
+    { "name": "Read 12 books this year", "unit": "books", "totalUnits": 12, "weeks": 52, "xpEach": 50 }
+  ],
+  "challenges": ["Read a full chapter in one sitting"],
+  "rewards": [
+    { "name": "A new bookmark", "cost": 25 },
+    { "name": "A library visit", "cost": 40 },
+    { "name": "Choose your next book", "cost": 70 }
+  ]
+}

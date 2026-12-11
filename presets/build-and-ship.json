@@ -1,0 +1,23 @@
+{
+  "id": "build-and-ship",
+  "version": 1,
+  "name": "Build and ship",
+  "icon": "🚀",
+  "description": "Make progress, release, and share your work.",
+  "stat": "CODE",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Code on a side project 45 min", "tier": "medium", "core": true, "repeatDays": [1, 2, 3, 4, 5], "minutes": 45 },
+    { "name": "Write one test or doc line", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5], "minutes": 10 }
+  ],
+  "goals": [
+    { "name": "Ship an MVP", "unit": "milestones", "totalUnits": 8, "weeks": 12, "xpEach": 40 },
+    { "name": "Publish three releases", "unit": "releases", "totalUnits": 3, "weeks": 16, "xpEach": 50 }
+  ],
+  "challenges": ["Deploy and share a link"],
+  "rewards": [
+    { "name": "Share the project with a friend", "cost": 40 },
+    { "name": "A new development tool", "cost": 160 },
+    { "name": "A celebration after release", "cost": 80 }
+  ]
+}

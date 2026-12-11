@@ -1,0 +1,23 @@
+{
+  "id": "sleep-routine",
+  "version": 1,
+  "name": "Sleep and routine",
+  "icon": "☾",
+  "description": "Build a steady bedtime and morning routine.",
+  "stat": "WILL",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Lights out at your set time", "tier": "medium", "core": true, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 5 },
+    { "name": "No screens 30 min before bed", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 30 },
+    { "name": "Get 10 min of morning light", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 10 }
+  ],
+  "goals": [
+    { "name": "Go to bed on time for 21 nights", "unit": "nights", "totalUnits": 21, "weeks": 6, "xpEach": 25 }
+  ],
+  "challenges": ["Keep your bedtime routine for seven nights"],
+  "rewards": [
+    { "name": "A slow morning", "cost": 60 },
+    { "name": "Fresh bed sheets", "cost": 90 },
+    { "name": "A restful evening", "cost": 50 }
+  ]
+}

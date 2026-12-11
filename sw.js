@@ -1,4 +1,4 @@
-const CACHE = "hunter-system-v1.6.0";
+const CACHE = "hunter-system-v1.7.0";
 const ASSETS = [
   "./",
   "./index.html",
@@ -7,6 +7,7 @@ const ASSETS = [
   "./js/state.js",
   "./js/rules.js",
   "./js/chunker.js",
+  "./js/presets.js",
   "./js/views.js",
   "./manifest.webmanifest",
   "./icons/icon.svg",
@@ -21,6 +22,25 @@ const ASSETS = [
   "./fonts/chakra-petch-semibold.woff2",
   "./fonts/ibm-plex-sans-regular.woff2",
   "./fonts/ibm-plex-mono-regular.woff2",
+  "./presets/running.json",
+  "./presets/gym-strength.json",
+  "./presets/home-fitness.json",
+  "./presets/trekking-prep.json",
+  "./presets/coding-practice.json",
+  "./presets/system-design.json",
+  "./presets/build-and-ship.json",
+  "./presets/finance-habits.json",
+  "./presets/writing.json",
+  "./presets/exam-prep.json",
+  "./presets/reading.json",
+  "./presets/language-learning.json",
+  "./presets/content-creation.json",
+  "./presets/career-job-search.json",
+  "./presets/sleep-routine.json",
+  "./presets/mindfulness.json",
+  "./presets/digital-detox.json",
+  "./presets/cooking-nutrition.json",
+  "./presets/relationships.json",
   "./sw.js",
 ];
 

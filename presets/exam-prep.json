@@ -1,0 +1,26 @@
+{
+  "id": "exam-prep",
+  "version": 1,
+  "name": "Exam prep",
+  "icon": "▤",
+  "description": "Study, revise, and practice under exam conditions.",
+  "stat": "MIND",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Study block 90 min", "tier": "hard", "core": true, "repeatDays": [1, 2, 3, 4, 5], "minutes": 90 },
+    { "name": "Revise yesterday 20 min", "tier": "medium", "core": false, "repeatDays": [1, 2, 3, 4, 5], "minutes": 20 },
+    { "name": "Practice questions", "tier": "medium", "core": false, "repeatDays": [2, 4, 6], "minutes": 20 },
+    { "name": "Read the news", "tier": "easy", "core": false, "repeatDays": [1, 3, 5], "minutes": 30 }
+  ],
+  "goals": [
+    { "name": "Clear the syllabus", "unit": "units", "totalUnits": 24, "weeks": 16, "xpEach": 30 },
+    { "name": "Complete 20 mock tests", "unit": "tests", "totalUnits": 20, "weeks": 16, "xpEach": 40 },
+    { "name": "Complete three revision cycles", "unit": "cycles", "totalUnits": 3, "weeks": 16, "xpEach": 50 }
+  ],
+  "challenges": ["Complete a full mock test and analyze it"],
+  "rewards": [
+    { "name": "A study break outdoors", "cost": 50 },
+    { "name": "A new study aid", "cost": 100 },
+    { "name": "A celebration after the exam", "cost": 250 }
+  ]
+}

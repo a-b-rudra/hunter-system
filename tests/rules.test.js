@@ -1,11 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   applyPendingPenalty, applyQuestReward, businessDayKey, completeComeback, createInitialState, daysBetween, levelFromXp,
   compareMissionSchedule, goalPace, goalPlan, guessMissionStat, migrate, missionAppliesOnDay, MISSION_PRESETS, rankForLevel, rollover, SCHEMA_VERSION, streakMultiplier, undoQuestReward, weekKey,
 } from "../js/rules.js";
 import { validateImport } from "../js/state.js";
 import { splitGoal } from "../js/chunker.js";
+import {
+  adaptiveAdjustment, fixPresetOverload, loadBuiltInPresets, loadCustomPresets, mergeWithoutDuplicates, paceFromDeadline,
+  presetOverload, PRESET_FILES, PRESET_STORAGE_KEY, removeByPresetId, saveCustomPresets, scalePreset,
+  tierXp, validatePreset, validatePresetImport,
+} from "../js/presets.js";
 
 test("levels and ranks advance at their thresholds", () => {
   assert.equal(levelFromXp(0), 1);
@@ -128,7 +135,7 @@ test("week key uses Monday and handles a Sunday/Monday boundary", () => {
 
 test("migration upgrades a legacy document and rejects future schemas", () => {
   const state = migrate({ xp: 10 });
-  assert.equal(state.schemaVersion, 7);
+  assert.equal(state.schemaVersion, 8);
   assert.deepEqual(state.profile, { name: "", dreams: "", hoursPerDay: 1, lifeArea: "" });
   assert.throws(() => migrate({ schemaVersion: 999 }), /newer app version/);
 });
@@ -145,7 +152,7 @@ test("schema migration preserves saved progress and skips first-run setup for ex
   saved.quests = [{ id: "saved-quest", title: "Read", xp: 20, done: true }];
   saved.goals = [{ id: "legacy-goal", title: "Finish course", deadline: "2026-06-30", totalUnits: 8, units: [], createdAt: "2026-06-01T12:00:00.000Z" }];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 7);
+  assert.equal(upgraded.schemaVersion, 8);
   assert.equal(upgraded.setupComplete, true);
   assert.equal(upgraded.introComplete, true);
   assert.equal(upgraded.profile.lifeArea, "");
@@ -192,7 +199,7 @@ test("schema migration adds mission schedule and archive defaults without changi
   saved.schemaVersion = 3;
   saved.quests = [{ id: "saved", title: "Read", xp: 20, gold: 5, stat: "intelligence", kind: "core", done: true, time: "25:00" }];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 7);
+  assert.equal(upgraded.schemaVersion, 8);
   assert.equal(upgraded.quests[0].done, true);
   assert.equal(upgraded.quests[0].time, "");
   assert.deepEqual(upgraded.quests[0].repeatDays, []);
@@ -211,7 +218,7 @@ test("schema migration preserves recovery settings and defaults new feedback pre
   saved.settings.streakBeforeMissed = 4;
   saved.settings.restShieldWeeks = ["2026-06-01", "invalid"];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 7);
+  assert.equal(upgraded.schemaVersion, 8);
   assert.equal(upgraded.xp, 65);
   assert.equal(upgraded.settings.difficulty, "hardcore");
   assert.equal(upgraded.settings.pendingPenalty.amount, 40);
@@ -232,7 +239,7 @@ test("day distance uses calendar dates rather than fixed local milliseconds", ()
 });
 
 test("import validation accepts current and migratable backups, rejects invalid JSON shapes", () => {
-  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 7);
+  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 8);
   assert.equal(validateImport(JSON.stringify({ xp: 10 })).xp, 10);
   assert.throws(() => validateImport('{"schemaVersion":1}'), /valid Hunter System backup/);
   assert.throws(() => validateImport("[]"), /JSON object/);
@@ -293,4 +300,123 @@ test("goal pace reports ahead, on-track and behind progress against elapsed time
   assert.equal(goalPace(makeGoal(6), "2026-06-15").status, "On track");
   assert.equal(goalPace(makeGoal(3), "2026-06-15").status, "Behind");
   assert.equal(goalPace(makeGoal(6), "2026-06-15").weeklyTarget, 3);
+});
+
+test("all built-in preset JSON files match the versioned schema", () => {
+  const files = readdirSync(new URL("../presets/", import.meta.url)).filter((file) => file.endsWith(".json")).sort();
+  assert.deepEqual(files, [...PRESET_FILES].sort());
+  for (const filename of files) {
+    const preset = JSON.parse(readFileSync(new URL(`../presets/${filename}`, import.meta.url), "utf8"));
+    assert.equal(validatePreset(preset).id, filename.replace(/\.json$/, ""));
+    assert.equal(preset.rewards.length, 3);
+    assert.ok(preset.challenges.length >= 1);
+  }
+});
+
+test("runtime preset loading skips an invalid file and continues with valid packs", async () => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const presets = await loadBuiltInPresets(async (url) => {
+      const filename = new URL(url).pathname.split("/").at(-1);
+      const preset = JSON.parse(readFileSync(new URL(`../presets/${filename}`, import.meta.url), "utf8"));
+      return Response.json(filename === "running.json" ? { ...preset, rewards: [] } : preset);
+    });
+    assert.equal(presets.length, PRESET_FILES.length - 1);
+    assert.equal(presets.some((preset) => preset.id === "running"), false);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("preset tiers keep fixed XP while level scaling changes minutes, weekly days, and units", () => {
+  const running = JSON.parse(readFileSync(new URL("../presets/running.json", import.meta.url), "utf8"));
+  const beginner = scalePreset(running, "beginner");
+  const intense = scalePreset(running, "intense");
+  assert.equal(tierXp("easy"), 10);
+  assert.equal(tierXp("medium"), 20);
+  assert.equal(tierXp("hard"), 40);
+  assert.equal(beginner.missions[0].minutes, 20);
+  assert.equal(beginner.missions[0].repeatDays.length, 2);
+  assert.equal(beginner.goals[0].totalUnits, 7);
+  assert.equal(intense.missions[0].minutes, 45);
+  assert.equal(intense.missions[0].repeatDays.length, 5);
+  assert.equal(intense.goals[0].totalUnits, 18);
+});
+
+test("preset pace is calculated from units and remaining deadline weeks", () => {
+  assert.equal(paceFromDeadline(12, "2026-07-01", "2026-06-01").weeklyTarget, 3);
+});
+
+test("preset overload guard warns on excess core missions and offers a one-tap fix", () => {
+  const missions = Array.from({ length: 4 }, (_, index) => ({
+    enabled: true, core: true, minutes: 25, repeatDays: [1, 2, 3, 4, 5],
+    name: `Mission ${index + 1}`,
+  }));
+  assert.deepEqual(presetOverload(missions), {
+    coreCount: 4, minutesPerDay: 72, overloaded: true, extraCoreCount: 1,
+  });
+  assert.equal(fixPresetOverload(missions).filter((mission) => mission.core).length, 3);
+  const heavyMission = { enabled: true, core: false, minutes: 140, repeatDays: [] };
+  assert.equal(presetOverload([heavyMission]).overloaded, true);
+  assert.equal(fixPresetOverload([heavyMission])[0].enabled, false);
+});
+
+test("preset merges skip exact title duplicates without replacing existing missions", () => {
+  const existing = [{ id: "saved", title: "Run 5K", xp: 99 }];
+  const merged = mergeWithoutDuplicates(existing, [
+    { id: "new", title: " run 5k " }, { id: "other", title: "Mobility" },
+  ]);
+  assert.deepEqual(merged, [existing[0], { id: "other", title: "Mobility" }]);
+  assert.equal(existing[0].xp, 99);
+});
+
+test("removing a preset removes only its tagged items and adaptive adjustment scales targets", () => {
+  const state = createInitialState();
+  state.quests = [{ id: "a", presetId: "running" }, { id: "b" }];
+  state.goals = [{ id: "g", presetId: "running" }, { id: "other" }];
+  state.items = [{ id: "i", presetId: "running" }];
+  state.settings.installedPresets = [{ id: "running", name: "Running" }];
+  state.settings.presetProgress.running = { cleanDays: 2 };
+  removeByPresetId(state, "running");
+  assert.deepEqual(state.quests.map((quest) => quest.id), ["b"]);
+  assert.deepEqual(state.goals.map((goal) => goal.id), ["other"]);
+  assert.equal(state.items.length, 0);
+  assert.equal(state.settings.installedPresets.length, 0);
+  assert.equal(state.settings.presetProgress.running, undefined);
+  assert.equal(adaptiveAdjustment(100, "easy"), 110);
+  assert.equal(adaptiveAdjustment(100, "right"), 100);
+  assert.equal(adaptiveAdjustment(100, "hard"), 85);
+});
+
+test("custom preset storage is separate and preset imports reject invalid schemas", () => {
+  const data = new Map();
+  const storage = {
+    getItem: (key) => data.get(key) || null,
+    setItem: (key, value) => data.set(key, value),
+  };
+  const preset = JSON.parse(readFileSync(new URL("../presets/reading.json", import.meta.url), "utf8"));
+  saveCustomPresets([preset], storage);
+  assert.equal(data.has(PRESET_STORAGE_KEY), true);
+  assert.equal(loadCustomPresets(storage)[0].id, "reading");
+  assert.equal(validatePresetImport(JSON.stringify(preset)).id, "reading");
+  assert.throws(() => validatePresetImport('{"id":"bad"}'), /Invalid preset/);
+  assert.throws(() => validatePresetImport("not json"), /valid JSON/);
+});
+
+test("schema 7 upgrade preserves profile and progress while adding preset fields", () => {
+  const saved = createInitialState();
+  saved.schemaVersion = 7;
+  saved.profile.name = "Aria";
+  saved.xp = 215;
+  saved.customStats = undefined;
+  delete saved.settings.installedPresets;
+  delete saved.settings.presetProgress;
+  const upgraded = migrate(saved);
+  assert.equal(upgraded.schemaVersion, 8);
+  assert.equal(upgraded.profile.name, "Aria");
+  assert.equal(upgraded.xp, 215);
+  assert.deepEqual(upgraded.customStats, []);
+  assert.deepEqual(upgraded.settings.installedPresets, []);
+  assert.deepEqual(upgraded.settings.presetProgress, {});
 });

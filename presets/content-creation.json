@@ -1,0 +1,23 @@
+{
+  "id": "content-creation",
+  "version": 1,
+  "name": "Content creation",
+  "icon": "▧",
+  "description": "Plan, make, and share useful pieces.",
+  "stat": "CRAFT",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Plan one post", "tier": "easy", "core": true, "repeatDays": [1, 3, 5], "minutes": 15 },
+    { "name": "Edit for 30 min", "tier": "medium", "core": false, "repeatDays": [2, 4], "minutes": 30 },
+    { "name": "Engage for 10 min", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5], "minutes": 10 }
+  ],
+  "goals": [
+    { "name": "Publish 30 pieces", "unit": "pieces", "totalUnits": 30, "weeks": 24, "xpEach": 30 }
+  ],
+  "challenges": ["Batch shoot a week of content"],
+  "rewards": [
+    { "name": "A new creator template", "cost": 50 },
+    { "name": "A no-post rest day", "cost": 50 },
+    { "name": "A tool for your next piece", "cost": 150 }
+  ]
+}

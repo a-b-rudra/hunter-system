@@ -1,0 +1,25 @@
+{
+  "id": "finance-habits",
+  "version": 1,
+  "name": "Finance habits",
+  "icon": "◇",
+  "description": "Build steady, private money habits.",
+  "stat": "WEALTH",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Log today's spending", "tier": "easy", "core": true, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 2 },
+    { "name": "No-spend check", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 2 },
+    { "name": "Learn one money concept", "tier": "easy", "core": false, "repeatDays": [2, 4, 6], "minutes": 10 }
+  ],
+  "goals": [
+    { "name": "Build an emergency fund", "unit": "milestones", "totalUnits": 6, "weeks": 12, "xpEach": 30, "amountOptional": true },
+    { "name": "Learn investing basics", "unit": "lessons", "totalUnits": 12, "weeks": 12, "xpEach": 20 },
+    { "name": "Clear one debt", "unit": "monthly milestones", "totalUnits": 6, "weeks": 24, "xpEach": 30, "amountOptional": true }
+  ],
+  "challenges": ["Cancel unused subscriptions", "Set up an automatic savings transfer", "Review this month's budget"],
+  "rewards": [
+    { "name": "A no-cost treat", "cost": 30 },
+    { "name": "A finance book", "cost": 120 },
+    { "name": "A planned day out", "cost": 180 }
+  ]
+}

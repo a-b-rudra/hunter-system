@@ -1,0 +1,24 @@
+{
+  "id": "coding-practice",
+  "version": 1,
+  "name": "Coding practice",
+  "icon": "⌘",
+  "description": "Practice problems and learn patterns.",
+  "stat": "CODE",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Solve one problem", "tier": "medium", "core": true, "repeatDays": [1, 2, 3, 4, 5], "minutes": 30, "unit": "problem" },
+    { "name": "Review a past solution", "tier": "easy", "core": false, "repeatDays": [2, 4], "minutes": 15 },
+    { "name": "Read one engineering article", "tier": "easy", "core": false, "repeatDays": [3, 6], "minutes": 15 }
+  ],
+  "goals": [
+    { "name": "Solve 100 problems", "unit": "problems", "totalUnits": 100, "weeks": 24, "xpEach": 20 },
+    { "name": "Learn 12 coding patterns", "unit": "patterns", "totalUnits": 12, "weeks": 16, "xpEach": 30 }
+  ],
+  "challenges": ["Timed mock interview", "Redo five hardest problems"],
+  "rewards": [
+    { "name": "New keyboard keycaps", "cost": 100 },
+    { "name": "A coding book", "cost": 150 },
+    { "name": "A free coding evening", "cost": 80 }
+  ]
+}

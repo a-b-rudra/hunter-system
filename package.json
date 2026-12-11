@@ -4,8 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "pretest": "node tools/validate-presets.js",
     "test": "node --test",
-    "icons": "node tools/make-icons.js"
+    "icons": "node tools/make-icons.js",
+    "validate:presets": "node tools/validate-presets.js"
   },
   "devDependencies": {
     "sharp": "^0.35.6"

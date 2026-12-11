@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 export const DAILY_PENALTY = 5;
 export const PENALTY_CAP = 50;
 export const DIFFICULTIES = ["gentle", "standard", "hardcore"];
@@ -11,6 +11,14 @@ export const STAT_GUIDE = {
   focus: { label: "Focus", icon: "◎", meaning: "Undivided attention", raises: "Missions that need concentration or uninterrupted work." },
   creativity: { label: "Creativity", icon: "✧", meaning: "Making new things", raises: "Creative missions like writing, design, and making." },
 };
+
+export function statCatalog(state = {}) {
+  const custom = Array.isArray(state.customStats) ? state.customStats : [];
+  return {
+    ...STAT_GUIDE,
+    ...Object.fromEntries(custom.slice(0, 2).map((stat) => [stat.key, stat])),
+  };
+}
 
 export const MISSION_PRESETS = [
   {
@@ -227,8 +235,24 @@ export function migrate(input) {
   if (!Array.isArray(migrated.log)) migrated.log = [];
   if (!Array.isArray(migrated.days)) migrated.days = [];
   const statDefaults = { strength: 0, intelligence: 0, vitality: 0, discipline: 0, focus: 0, creativity: 0 };
-  migrated.stats = { ...statDefaults, ...(migrated.stats && typeof migrated.stats === "object" ? migrated.stats : {}) };
-  for (const key of Object.keys(statDefaults)) migrated.stats[key] = Math.max(0, Number(migrated.stats[key]) || 0);
+  const customKeys = new Set(Object.keys(statDefaults));
+  migrated.customStats = Array.isArray(migrated.customStats)
+    ? migrated.customStats.filter((stat) => stat && typeof stat === "object" &&
+      typeof stat.key === "string" && /^[a-z][a-z0-9_]{0,15}$/.test(stat.key) &&
+      !customKeys.has(stat.key) && typeof stat.label === "string" && stat.label.trim() && customKeys.add(stat.key))
+      .slice(0, 2).map((stat) => ({
+        key: stat.key,
+        label: stat.label.trim().slice(0, 24),
+        icon: typeof stat.icon === "string" ? stat.icon.slice(0, 8) : "✦",
+        meaning: typeof stat.meaning === "string" ? stat.meaning.slice(0, 80) : "A personal area of growth.",
+        raises: typeof stat.raises === "string" ? stat.raises.slice(0, 120) : "Missions you choose for this area.",
+      }))
+    : [];
+  const statValues = migrated.stats && typeof migrated.stats === "object" ? migrated.stats : {};
+  migrated.stats = { ...statDefaults };
+  for (const key of [...Object.keys(statDefaults), ...migrated.customStats.map((stat) => stat.key)]) {
+    migrated.stats[key] = Math.max(0, Number(statValues[key]) || 0);
+  }
   migrated.xp = Math.max(0, Number(migrated.xp) || 0);
   migrated.gold = Math.max(0, Number(migrated.gold) || 0);
   migrated.streak = Math.max(0, Number(migrated.streak) || 0);
@@ -237,14 +261,24 @@ export function migrate(input) {
   migrated.introComplete = typeof migrated.introComplete === "boolean" ? migrated.introComplete : Boolean(migrated.onboardingComplete);
   migrated.settings = {
     lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastMissedCheckedDate: null, lastTimezone: null, missedDaysCharged: 0,
-    bossTarget: 10, bossClaims: [], helpHintSeen: false,
+    bossTarget: 10, bossChallenge: "Complete your weekly missions", bossClaims: [], helpHintSeen: false,
     weeklyPlan: { week: "", focusMissionIds: [] },
     difficulty: "standard", pendingPenalty: null, comebackPending: false,
     streakBeforeMissed: 0, restShieldWeeks: [], soundEnabled: false,
     installPromptDismissed: false, installed: false,
+    installedPresets: [], presetProgress: {},
     ...(migrated.settings && typeof migrated.settings === "object" ? migrated.settings : {}),
   };
   if (!Array.isArray(migrated.settings.bossClaims)) migrated.settings.bossClaims = [];
+  if (typeof migrated.settings.bossChallenge !== "string") migrated.settings.bossChallenge = "Complete your weekly missions";
+  migrated.settings.installedPresets = Array.isArray(migrated.settings.installedPresets)
+    ? migrated.settings.installedPresets.filter((preset) => preset && typeof preset.id === "string" &&
+      typeof preset.name === "string").slice(0, 19)
+    : [];
+  migrated.settings.presetProgress = migrated.settings.presetProgress &&
+    typeof migrated.settings.presetProgress === "object" && !Array.isArray(migrated.settings.presetProgress)
+    ? migrated.settings.presetProgress
+    : {};
   if (typeof migrated.settings.helpHintSeen !== "boolean") migrated.settings.helpHintSeen = false;
   if (!DIFFICULTIES.includes(migrated.settings.difficulty)) migrated.settings.difficulty = "standard";
   if (typeof migrated.settings.comebackPending !== "boolean") migrated.settings.comebackPending = false;
@@ -281,6 +315,7 @@ export function createInitialState() {
   return {
     schemaVersion: SCHEMA_VERSION,
     profile: { name: "", dreams: "", hoursPerDay: 1, lifeArea: "" },
+    customStats: [],
     xp: 0,
     gold: 0,
     streak: 0,
@@ -291,7 +326,7 @@ export function createInitialState() {
     days: [],
     log: [],
     reviews: [],
-    settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastMissedCheckedDate: null, missedDaysCharged: 0, helpHintSeen: false, bossTarget: 10, bossClaims: [], weeklyPlan: { week: "", focusMissionIds: [] }, difficulty: "standard", pendingPenalty: null, comebackPending: false, streakBeforeMissed: 0, restShieldWeeks: [], soundEnabled: false, installPromptDismissed: false, installed: false },
+    settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastMissedCheckedDate: null, missedDaysCharged: 0, helpHintSeen: false, bossTarget: 10, bossChallenge: "Complete your weekly missions", bossClaims: [], weeklyPlan: { week: "", focusMissionIds: [] }, difficulty: "standard", pendingPenalty: null, comebackPending: false, streakBeforeMissed: 0, restShieldWeeks: [], soundEnabled: false, installPromptDismissed: false, installed: false, installedPresets: [], presetProgress: {} },
     onboardingComplete: false,
     setupComplete: false,
     introComplete: false,

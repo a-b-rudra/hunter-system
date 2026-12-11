@@ -1,0 +1,25 @@
+{
+  "id": "gym-strength",
+  "version": 1,
+  "name": "Gym strength",
+  "icon": "🏋️",
+  "description": "Train, recover, and track your lifts.",
+  "stat": "BODY",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Workout 45 to 60 min", "tier": "medium", "core": true, "repeatDays": [1, 3, 5], "minutes": 50, "unit": "minutes" },
+    { "name": "Hit protein target", "tier": "medium", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 5 },
+    { "name": "Log sets", "tier": "easy", "core": false, "repeatDays": [1, 3, 5], "minutes": 5 },
+    { "name": "Stretch 10 min", "tier": "easy", "core": false, "repeatDays": [1, 3, 5], "minutes": 10 }
+  ],
+  "goals": [
+    { "name": "Finish a 12-week program", "unit": "sessions", "totalUnits": 36, "weeks": 12, "xpEach": 30 },
+    { "name": "Add weight on 3 lifts", "unit": "lifts", "totalUnits": 3, "weeks": 12, "xpEach": 40 }
+  ],
+  "challenges": ["Set a rep PR", "Complete a deload week"],
+  "rewards": [
+    { "name": "Gym gear", "cost": 120 },
+    { "name": "Protein tub", "cost": 220 },
+    { "name": "Rest day", "cost": 80 }
+  ]
+}

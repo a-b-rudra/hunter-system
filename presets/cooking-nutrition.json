@@ -1,0 +1,23 @@
+{
+  "id": "cooking-nutrition",
+  "version": 1,
+  "name": "Cooking and nutrition",
+  "icon": "♨",
+  "description": "Cook at home and add nourishing basics.",
+  "stat": "BODY",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Make a home-cooked meal", "tier": "medium", "core": true, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 30 },
+    { "name": "Meet your water target", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 2 },
+    { "name": "Add vegetables to a meal", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 5 }
+  ],
+  "goals": [
+    { "name": "Make 30 home-cooked meals", "unit": "meals", "totalUnits": 30, "weeks": 12, "xpEach": 25 }
+  ],
+  "challenges": ["Try a new recipe"],
+  "rewards": [
+    { "name": "Try a new spice", "cost": 40 },
+    { "name": "Cook a favorite meal", "cost": 60 },
+    { "name": "Share a meal with someone", "cost": 90 }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "digital-detox",
+  "version": 1,
+  "name": "Digital detox",
+  "icon": "⌁",
+  "description": "Make more room away from your phone.",
+  "stat": "WILL",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Take a phone-free hour", "tier": "medium", "core": true, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 60 },
+    { "name": "Keep screen time under your limit", "tier": "medium", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 5 }
+  ],
+  "goals": [
+    { "name": "Stay under your screen limit for 14 days", "unit": "days", "totalUnits": 14, "weeks": 4, "xpEach": 25 }
+  ],
+  "challenges": ["Take a half-day offline"],
+  "rewards": [
+    { "name": "A phone-free outing", "cost": 60 },
+    { "name": "A new paper notebook", "cost": 70 },
+    { "name": "A quiet afternoon", "cost": 90 }
+  ]
+}

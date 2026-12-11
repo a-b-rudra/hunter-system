@@ -1,0 +1,22 @@
+{
+  "id": "relationships",
+  "version": 1,
+  "name": "Relationships",
+  "icon": "♡",
+  "description": "Make time for people who matter to you.",
+  "stat": "WILL",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Message a friend or family member", "tier": "easy", "core": true, "repeatDays": [1, 2, 3, 4, 5], "minutes": 5 },
+    { "name": "Make time for a weekly call", "tier": "medium", "core": false, "repeatDays": [6, 0], "minutes": 30 }
+  ],
+  "goals": [
+    { "name": "Have 12 calls in 12 weeks", "unit": "calls", "totalUnits": 12, "weeks": 12, "xpEach": 30 }
+  ],
+  "challenges": ["Plan a catch-up with someone you miss"],
+  "rewards": [
+    { "name": "Send a thoughtful note", "cost": 25 },
+    { "name": "Plan a shared activity", "cost": 80 },
+    { "name": "Host a meal together", "cost": 120 }
+  ]
+}

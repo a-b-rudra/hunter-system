@@ -1,0 +1,24 @@
+{
+  "id": "career-job-search",
+  "version": 1,
+  "name": "Career and job search",
+  "icon": "↗",
+  "description": "Build connections and prepare for new roles.",
+  "stat": "CRAFT",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Apply to N roles", "tier": "hard", "core": true, "repeatDays": [1, 2, 3, 4, 5], "minutes": 35, "unit": "applications" },
+    { "name": "Message one contact", "tier": "easy", "core": false, "repeatDays": [1, 3, 5], "minutes": 10 },
+    { "name": "Improve one resume line", "tier": "easy", "core": false, "repeatDays": [2, 4], "minutes": 15 }
+  ],
+  "goals": [
+    { "name": "Have 10 career conversations", "unit": "conversations", "totalUnits": 10, "weeks": 12, "xpEach": 30 },
+    { "name": "Complete five interviews", "unit": "interviews", "totalUnits": 5, "weeks": 16, "xpEach": 40 }
+  ],
+  "challenges": ["Complete a mock interview"],
+  "rewards": [
+    { "name": "A break after an application", "cost": 30 },
+    { "name": "A new interview outfit", "cost": 180 },
+    { "name": "Celebrate a career milestone", "cost": 120 }
+  ]
+}

@@ -34,7 +34,9 @@ export function validateImport(text) {
   const version = Number(parsed.schemaVersion ?? 0);
   if (version >= 1 && version <= SCHEMA_VERSION) {
     const requiredArrays = ["quests", "goals", "items", "days", "log", "reviews"];
-    const statNames = ["strength", "intelligence", "vitality", "discipline", "focus", "creativity"];
+    const defaultStatNames = ["strength", "intelligence", "vitality", "discipline", "focus", "creativity"];
+    const customStats = version >= 8 && Array.isArray(parsed.customStats) ? parsed.customStats : [];
+    const statNames = [...defaultStatNames, ...customStats.map((stat) => stat?.key)];
     const validStat = (value) => statNames.includes(value);
     const validDayKey = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
     const validTime = (value) => value === "" || (typeof value === "string" &&
@@ -100,6 +102,16 @@ export function validateImport(text) {
           validDayKey(parsed.settings.pendingPenalty.date))))) ||
       (version >= 7 && ["soundEnabled", "installPromptDismissed", "installed"].some((key) =>
         typeof parsed.settings[key] !== "boolean")) ||
+      (version >= 8 && (!Array.isArray(parsed.customStats) || parsed.customStats.length > 2 ||
+        new Set(customStats.map((stat) => stat?.key)).size !== customStats.length ||
+        !parsed.customStats.every((stat) => stat && typeof stat.key === "string" &&
+          /^[a-z][a-z0-9_]{0,15}$/.test(stat.key) && !defaultStatNames.includes(stat.key) &&
+          typeof stat.label === "string" && stat.label.trim() && typeof parsed.stats[stat.key] === "number") ||
+        !Array.isArray(parsed.settings.installedPresets) ||
+        !parsed.settings.installedPresets.every((preset) => preset && typeof preset.id === "string" &&
+          typeof preset.name === "string") ||
+        !parsed.settings.presetProgress || typeof parsed.settings.presetProgress !== "object" ||
+        Array.isArray(parsed.settings.presetProgress))) ||
       (parsed.settings.lastRolledDate !== null && !validDayKey(parsed.settings.lastRolledDate)) ||
       (parsed.settings.lastActiveDate !== null && !validDayKey(parsed.settings.lastActiveDate)) ||
       (parsed.settings.lastBackupAt !== null &&

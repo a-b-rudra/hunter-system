@@ -1,0 +1,23 @@
+{
+  "id": "mindfulness",
+  "version": 1,
+  "name": "Mindfulness",
+  "icon": "◎",
+  "description": "Pause, breathe, and notice the day.",
+  "stat": "WILL",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Meditate for 10 min", "tier": "easy", "core": true, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 10 },
+    { "name": "Take a breathing break", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5], "minutes": 3 },
+    { "name": "Write one gratitude line", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 3 }
+  ],
+  "goals": [
+    { "name": "Practice mindfulness for 30 days", "unit": "days", "totalUnits": 30, "weeks": 6, "xpEach": 20 }
+  ],
+  "challenges": ["Take one mindful walk"],
+  "rewards": [
+    { "name": "A quiet cup of tea", "cost": 25 },
+    { "name": "A peaceful walk", "cost": 40 },
+    { "name": "A screen-free evening", "cost": 70 }
+  ]
+}

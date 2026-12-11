@@ -1,0 +1,23 @@
+{
+  "id": "trekking-prep",
+  "version": 1,
+  "name": "Trekking prep",
+  "icon": "🥾",
+  "description": "Prepare your legs and stamina for a trek.",
+  "stat": "BODY",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Stair or hill walk 30 min", "tier": "medium", "core": true, "repeatDays": [1, 3, 5], "minutes": 30 },
+    { "name": "Leg strength 20 min", "tier": "medium", "core": false, "repeatDays": [2, 4], "minutes": 20 },
+    { "name": "Weighted pack walk", "tier": "hard", "core": false, "repeatDays": [6], "minutes": 40, "unit": "minutes" }
+  ],
+  "goals": [
+    { "name": "Train for a trek", "unit": "weeks", "totalUnits": 12, "weeks": 12, "xpEach": 30 }
+  ],
+  "challenges": ["Hike with a full pack"],
+  "rewards": [
+    { "name": "Plan the next trek", "cost": 90 },
+    { "name": "Trail lunch", "cost": 50 },
+    { "name": "New hiking socks", "cost": 100 }
+  ]
+}

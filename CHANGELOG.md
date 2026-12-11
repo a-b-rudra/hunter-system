@@ -2,6 +2,17 @@
 
 ## 2026-12-11
 
+### Preset Library
+
+- Added 19 versioned, read-only built-in packs with runtime and test-time schema validation and offline precaching.
+- Added searchable customization, Beginner/Steady/Intense scaling, overload and schedule checks, and duplicate-safe merging.
+- Added preset tagging and removal with undo, custom preset storage/import/export, editable stat selection, and the optional on-device Wealth stat.
+- Added two-week adaptive check-ins, 21-day next-level suggestions, and per-pack weekly progress.
+- Migrated profiles to schema 8 without resetting saved progress; custom packs remain separately stored under `hunter-presets-v1`.
+- Bumped the service-worker cache to `hunter-system-v1.7.0`.
+
+## 2026-12-11
+
 ### Phase 4 — Goal breakdown and weekly planning
 
 - Added goal-deadline planning previews, progress percentage, and pace labels.

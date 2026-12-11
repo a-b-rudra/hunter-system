@@ -12,6 +12,14 @@ Game words are flavor: a **Dungeon** is a long goal, a **Boss** is a weekly chal
 
 Goals accept deadlines and units; their cards show completion and whether progress is ahead, on track, or behind. The weekly plan includes a review, one weekly challenge, and up to three focus missions.
 
+## Preset Library
+
+Open **Goals → Browse presets**, **Quick add → From a preset pack**, or choose **Browse preset packs** during setup. The library has 19 offline starter packs. Customize their level, days, session length, stat, missions, deadlines, weekly challenge, and rewards before adding. Easy, Medium, and Hard missions award 10, 20, and 40 XP. Beginner, Steady, and Intense scale time, weekly frequency, and goal units.
+
+Preset additions merge into your profile; exact mission, goal, and reward name duplicates are skipped. Added items are tagged so you can remove one whole pack with undo. Built-in JSON files are read-only and cached for offline use. Your custom packs are stored separately in `hunter-presets-v1`; edit, duplicate, delete, import, and export them from the gallery. Preset imports are schema-validated. Finance packs are educational habits, not financial advice; optional target amounts remain in this device's profile.
+
+Each added pack includes a two-week check-in. Review the proposed 10% increase or 15% reduction before applying it. After 21 logged clean days, the Goals tab suggests the next level. Weekly preset progress is shown alongside your long goals.
+
 ## Missed days and reminders
 
 Setup offers Gentle (no XP loss), Standard, and Hardcore. One missed day per week is protected by a rest shield. Any XP penalty is shown with a plain-language explanation and must be applied explicitly. When available, a one-time comeback mission can restore a streak. An in-app check-in appears after 9 PM when must-do missions remain incomplete.
@@ -50,7 +58,9 @@ Push changes to `main`. GitHub Actions stages and publishes the static files to 
 - `js/state.js` — versioned local persistence and backup validation
 - `js/rules.js` — progression, rollover, penalties, and migration rules
 - `js/chunker.js` — swappable, deterministic goal chunking
+- `js/presets.js` and `presets/*.json` — preset validation, local library logic, and built-in packs
 - `js/views.js` — accessible UI rendering
 - `js/main.js` — interactions, navigation, and service worker registration
 - `sw.js` — versioned offline cache and update lifecycle
 - `tools/make-icons.js` — build-time SVG-to-PNG icon generation (Sharp is a dev dependency only)
+- `tools/validate-presets.js` — build/test-time preset schema validation

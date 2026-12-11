@@ -1,0 +1,25 @@
+{
+  "id": "writing",
+  "version": 1,
+  "name": "Writing",
+  "icon": "✎",
+  "description": "Make room for writing, editing, and reading.",
+  "stat": "PEN",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "Write N words (150 to 500)", "tier": "medium", "core": true, "repeatDays": [1, 2, 3, 4, 5], "minutes": 30, "unit": "words" },
+    { "name": "Edit for 20 min", "tier": "medium", "core": false, "repeatDays": [2, 4], "minutes": 20 },
+    { "name": "Read like a writer", "tier": "easy", "core": false, "repeatDays": [3, 6], "minutes": 15 },
+    { "name": "Journal", "tier": "easy", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 5 }
+  ],
+  "goals": [
+    { "name": "Finish a draft", "unit": "chapters or stories", "totalUnits": 12, "weeks": 12, "xpEach": 30 },
+    { "name": "Submit work to publishers or journals", "unit": "submissions", "totalUnits": 3, "weeks": 12, "xpEach": 40 }
+  ],
+  "challenges": ["Finish one full scene", "Cut 10 percent of a chapter"],
+  "rewards": [
+    { "name": "A favorite writing drink", "cost": 30 },
+    { "name": "A new notebook", "cost": 80 },
+    { "name": "A quiet writing retreat", "cost": 220 }
+  ]
+}

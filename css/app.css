@@ -615,3 +615,51 @@ input::placeholder, textarea::placeholder { color: #9baac0; opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+
+.page-title-actions, .preset-library-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.installed-presets { margin: 0 0 24px; }
+.installed-preset-card { margin: 9px 0; padding: 14px; display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: 12px; }
+.installed-preset-card h3, .preset-library-card h3 { margin: 0; font: 600 18px var(--display); }
+.installed-preset-card p, .preset-library-card p { margin: 5px 0 10px; color: #b7c5da; font-size: 14px; line-height: 1.45; }
+.preset-library-icon { color: var(--cyan); font-size: 25px; }
+.preset-library-grid { display: grid; gap: 9px; max-height: 54vh; overflow-y: auto; }
+.preset-library-card { padding: 12px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; border: 1px solid var(--line); background: rgba(8, 17, 33, .85); }
+.preset-library-card small { color: #aebdd2; font-size: 14px; }
+.preset-library-tools { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 12px; }
+.preset-library-actions { margin-top: 14px; }
+.preset-editor-heading { margin: 20px 0 8px; color: var(--cyan); font: 600 18px var(--display); }
+.preset-edit-row { margin: 9px 0; padding: 10px; border: 1px solid var(--line); background: rgba(5, 12, 24, .72); }
+.preset-edit-row legend { padding: 0 5px; color: #d7e6fb; font-size: 14px; }
+.preset-edit-row .field { margin: 9px 0; }
+.preset-edit-row .field small { color: #b7c5da; font-size: 14px; }
+.preset-days { margin: 12px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; border: 0; }
+.preset-days legend { width: 100%; margin-bottom: 5px; color: #c4d2e7; font-size: 14px; }
+.preset-days label { position: relative; }
+.preset-days input { position: absolute; opacity: 0; }
+.preset-days span { min-width: 40px; min-height: 40px; padding: 9px; display: grid; place-items: center; border: 1px solid var(--line); color: var(--text); cursor: pointer; font-size: 14px; }
+.preset-days input:checked + span { border-color: var(--cyan); background: rgba(98, 226, 245, .12); color: var(--cyan); }
+.preset-days input:focus-visible + span { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.preset-summary { margin: 14px 0 8px; padding: 13px; border: 1px solid rgba(98, 226, 245, .35); background: rgba(98, 226, 245, .07); color: #e3f7ff; font-size: 15px; line-height: 1.5; }
+.preset-overload-warning, .financial-notice { padding: 12px; border: 1px solid rgba(255, 190, 100, .45); color: #ffe0ad; font-size: 14px; line-height: 1.5; }
+.financial-notice { border-color: rgba(98, 226, 245, .3); color: #ccebf2; }
+.preset-overlap-warning { color: #ffe0ad; font-size: 14px; }
+.preset-overload-warning[hidden], .preset-overlap-warning[hidden] { display: none; }
+.preset-overload-warning .text-link { min-height: 44px; margin-left: 4px; color: #ffe0ad; text-decoration: underline; }
+.installed-preset-card .button { margin-top: 5px; }
+.installed-preset-card .icon-button { min-width: 44px; min-height: 44px; }
+.preset-library-card .button { min-height: 44px; padding: 0 11px; }
+.preset-library-actions .button { min-height: 44px; }
+.modal-form .check-field { min-height: 44px; color: #d4dfef; font-size: 14px; }
+.modal-form .field { font-size: 14px; }
+.modal-form .field input, .modal-form .field textarea, .modal-form .field select { font-size: 15px; }
+.modal-form .form-note { font-size: 14px; }
+@media (max-width: 500px) {
+  .page-title-actions { flex-direction: column; align-items: stretch; }
+  .page-title-actions .button { min-height: 44px; }
+  .preset-library-card { grid-template-columns: auto 1fr; }
+  .preset-library-card > .button { grid-column: 1 / -1; }
+  .preset-library-tools { grid-column: 1 / -1; }
+  .installed-preset-card { grid-template-columns: auto 1fr auto; }
+  .installed-preset-card > div:nth-child(2) { min-width: 0; }
+  .field-row { grid-template-columns: 1fr; }
+}

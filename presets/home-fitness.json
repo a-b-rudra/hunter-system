@@ -1,0 +1,24 @@
+{
+  "id": "home-fitness",
+  "version": 1,
+  "name": "Home fitness",
+  "icon": "🤸",
+  "description": "Move more with simple home workouts.",
+  "stat": "BODY",
+  "levels": ["beginner", "steady", "intense"],
+  "missions": [
+    { "name": "20 min bodyweight circuit", "tier": "medium", "core": true, "repeatDays": [1, 3, 5], "minutes": 20 },
+    { "name": "Walk 8000 steps", "tier": "medium", "core": false, "repeatDays": [1, 2, 3, 4, 5, 6, 0], "minutes": 30, "unit": "steps" },
+    { "name": "Stretch", "tier": "easy", "core": false, "repeatDays": [2, 4, 6], "minutes": 10 }
+  ],
+  "goals": [
+    { "name": "Build a 30-day movement streak", "unit": "days", "totalUnits": 30, "weeks": 6, "xpEach": 20 },
+    { "name": "Do your first 10 pull-ups", "unit": "reps", "totalUnits": 10, "weeks": 12, "xpEach": 30 }
+  ],
+  "challenges": ["Test your max push-ups"],
+  "rewards": [
+    { "name": "New workout playlist", "cost": 40 },
+    { "name": "Fitness mat", "cost": 160 },
+    { "name": "Recovery afternoon", "cost": 100 }
+  ]
+}

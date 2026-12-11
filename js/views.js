@@ -1,6 +1,5 @@
-import { businessDayKey, compareMissionSchedule, goalPace, levelFromXp, missionAppliesOnDay, MISSION_PRESETS, rankForLevel, STAT_GUIDE, streakMultiplier, weekKey } from "./rules.js";
+import { businessDayKey, compareMissionSchedule, daysBetween, goalPace, levelFromXp, missionAppliesOnDay, MISSION_PRESETS, rankForLevel, statCatalog, streakMultiplier, weekKey } from "./rules.js";
 
-const STAT_LABELS = Object.fromEntries(Object.entries(STAT_GUIDE).map(([key, stat]) => [key, stat.label]));
 
 export function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -79,12 +78,13 @@ function weeklySummaryCard(state) {
   const cleared = state.log.filter((entry) => entry.type === "quest" && entry.date && weekKey(entry.date) === previousWeek);
   if (!cleared.length) return "";
   const xp = cleared.reduce((sum, entry) => sum + Math.max(0, Number(entry.xp) || 0), 0);
+  const catalog = statCatalog(state);
   const totals = cleared.reduce((result, entry) => {
-    if (STAT_GUIDE[entry.stat]) result[entry.stat] = (result[entry.stat] || 0) + Math.max(0, Number(entry.xp) || 0);
+    if (catalog[entry.stat]) result[entry.stat] = (result[entry.stat] || 0) + Math.max(0, Number(entry.xp) || 0);
     return result;
   }, {});
   const best = Object.keys(totals).sort((a, b) => totals[b] - totals[a])[0];
-  return `<section class="weekly-summary-card"><p class="eyebrow">LAST WEEK</p><h2>Your progress, at a glance</h2><div class="summary-metrics"><span><strong>${cleared.length}</strong> missions</span><span><strong>${xp}</strong> XP</span><span><strong>${best ? escapeHtml(STAT_GUIDE[best].label) : "—"}</strong> best stat</span><span><strong>${state.streak}</strong> day streak now</span></div></section>`;
+  return `<section class="weekly-summary-card"><p class="eyebrow">LAST WEEK</p><h2>Your progress, at a glance</h2><div class="summary-metrics"><span><strong>${cleared.length}</strong> missions</span><span><strong>${xp}</strong> XP</span><span><strong>${best ? escapeHtml(catalog[best].label) : "—"}</strong> best stat</span><span><strong>${state.streak}</strong> day streak now</span></div></section>`;
 }
 
 function installPrompt(state, experience) {
@@ -98,7 +98,7 @@ function installPrompt(state, experience) {
 }
 
 function statCards(state) {
-  return `<section class="stat-grid" aria-label="Hunter stats">${Object.entries(STAT_GUIDE).map(([key, stat]) => `
+  return `<section class="stat-grid" aria-label="Hunter stats">${Object.entries(statCatalog(state)).map(([key, stat]) => `
     <button class="stat-chip" type="button" data-action="stat-help" data-stat="${key}" aria-label="${stat.label}: ${stat.meaning}. Tap to learn what raises it.">
       <span class="stat-icon" aria-hidden="true">${stat.icon}</span><span class="stat-label">${stat.label}</span><strong>${state.stats[key] || 0}</strong><span class="stat-meaning">${stat.meaning}</span>
       <span class="stat-line"><i style="width:${Math.min(100, Math.log10((state.stats[key] || 0) + 1) * 28)}%"></i></span></button>`).join("")}</section>`;
@@ -198,14 +198,16 @@ function setupWizard(state, selectedArea, setupName, selectedDifficulty) {
     ].map(([value, label, description]) => `<label><input type="radio" name="setup-difficulty" value="${value}" ${selectedDifficulty === value ? "checked" : ""}><span><strong>${label}</strong><small>${description}</small></span></label>`).join("")}</fieldset>
     <label class="setup-name">What should we call you?<input name="setup-name" maxlength="40" value="${escapeHtml(setupName || "")}" placeholder="Your name (optional)" autocomplete="given-name"></label>
     <button class="button button-primary setup-confirm" data-action="setup-confirm">Start today's missions</button>
+    <button class="button button-outline" data-action="browse-presets">Browse preset packs</button>
     <p class="setup-private">Your choices stay on this device.</p>
     <details class="preset-preview"><summary>Preview the ${selected.missions.length} ${escapeHtml(selected.label)} missions</summary><ul>${selected.missions.map((mission) => `<li>${escapeHtml(mission.title)}</li>`).join("")}</ul></details>
   </section></main>`;
 }
 
-function questCard(quest) {
+function questCard(quest, state) {
+  const stat = statCatalog(state)[quest.stat]?.label || "Discipline";
   return `<article class="quest-card ${quest.done ? "is-done" : ""} ${quest.archived ? "is-archived" : ""}"><button class="quest-check" data-action="toggle-quest" data-id="${escapeHtml(quest.id)}" aria-label="${quest.done ? "Uncomplete" : "Complete"} ${escapeHtml(quest.title)}" aria-pressed="${Boolean(quest.done)}" ${quest.archived ? "disabled" : ""}>${quest.done ? "✓" : ""}</button>
-    <div class="quest-main"><div class="quest-title-row"><h3>${escapeHtml(quest.title)}</h3><span class="quest-kind">${quest.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span></div><div class="mission-meta">${missionTiming(quest)}${quest.skippedDate === businessDayKey() ? `<span class="mission-time">Skipped today</span>` : ""}</div><p>${escapeHtml(quest.description || "A step toward your next level.")}</p><div class="quest-reward"><span>✦ ${quest.xp} XP</span><span>◇ ${quest.gold} coins</span><span>${STAT_LABELS[quest.stat] || "Discipline"} +</span></div></div>
+    <div class="quest-main"><div class="quest-title-row"><h3>${escapeHtml(quest.title)}</h3><span class="quest-kind">${quest.kind === "bonus" ? "EXTRA" : "MUST-DO"}</span></div><div class="mission-meta">${missionTiming(quest)}${quest.skippedDate === businessDayKey() ? `<span class="mission-time">Skipped today</span>` : ""}</div><p>${escapeHtml(quest.description || "A step toward your next level.")}</p><div class="quest-reward"><span>✦ ${quest.xp} XP</span><span>◇ ${quest.gold} coins</span><span>${escapeHtml(stat)} +</span></div></div>
     <button class="icon-button" data-action="mission-menu" data-id="${escapeHtml(quest.id)}" aria-label="Mission options for ${escapeHtml(quest.title)}">···</button></article>`;
 }
 
@@ -217,10 +219,10 @@ function questsPage(state) {
   return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">TODAY'S PLAN</p><h1>Missions<span class="title-dot">.</span></h1><p>Choose a few clear actions for today.</p></div><button class="button button-primary" data-action="add-quest">＋ ADD MISSION</button></div>
     <div class="quest-summary"><span><b>${state.quests.filter((q) => q.done).length}</b> completed</span><span>${state.streak} day streak</span><span>${streakMultiplier(state.streak).toFixed(2)}× XP</span></div>
     <div class="section-heading"><div><p class="eyebrow">PRIORITIES</p><h2>Must-do missions</h2></div><span class="muted">${core.filter((q) => q.done).length}/${core.length} done</span></div>
-    <div class="quest-list">${core.length ? core.map(questCard).join("") : `<div class="empty-inline"><span>✦</span><p>No must-do missions yet. Add one small daily action.</p></div>`}</div>
+    <div class="quest-list">${core.length ? core.map((quest) => questCard(quest, state)).join("") : `<div class="empty-inline"><span>✦</span><p>No must-do missions yet. Add one small daily action.</p></div>`}</div>
     <div class="section-heading bonus-heading"><div><p class="eyebrow">OPTIONAL</p><h2>Extra missions</h2></div><button class="text-link" data-action="add-quest" data-kind="bonus">＋ ADD EXTRA</button></div>
-    <div class="quest-list">${bonus.length ? bonus.map(questCard).join("") : `<div class="empty-inline"><span>◇</span><p>Extra missions are optional. Add one when you're ready.</p></div>`}</div>
-    ${archived.length ? `<details class="archived-missions"><summary>Archived missions (${archived.length})</summary><div class="quest-list">${archived.map(questCard).join("")}</div></details>` : ""}
+    <div class="quest-list">${bonus.length ? bonus.map((quest) => questCard(quest, state)).join("") : `<div class="empty-inline"><span>◇</span><p>Extra missions are optional. Add one when you're ready.</p></div>`}</div>
+    ${archived.length ? `<details class="archived-missions"><summary>Archived missions (${archived.length})</summary><div class="quest-list">${archived.map((quest) => questCard(quest, state)).join("")}</div></details>` : ""}
     <section class="panel penalty-note"><span class="note-icon">!</span><p><strong>Missed a day?</strong> ${state.settings.difficulty === "gentle" ? "Gentle rules never remove XP. A comeback mission can restore your streak." : `${state.settings.difficulty === "hardcore" ? "Hardcore" : "Standard"} rules use a weekly rest shield. Any XP loss is shown for review before it is applied.`}</p></section>
   </main>`;
 }
@@ -238,9 +240,26 @@ function dungeonCard(goal) {
     <div class="milestone-list">${units.map((unit) => `<button class="milestone ${unit.done ? "done" : ""}" data-action="toggle-unit" data-goal="${escapeHtml(goal.id)}" data-id="${escapeHtml(unit.id)}" aria-pressed="${Boolean(unit.done)}"><span>${unit.done ? "✓" : "○"}</span><span>${escapeHtml(unit.title)} · ${Number(unit.units) || 1} units</span><small>+${unit.xp} XP</small></button>`).join("")}</div></article>`;
 }
 
-function dungeonsPage(state) {
-  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">LONG-TERM PLAN</p><h1>Long goals<span class="title-dot">.</span></h1><p>Dungeons are flavor for a goal you work on over time.</p></div><button class="button button-primary" data-action="add-goal">＋ ADD GOAL</button></div>
-    ${state.goals.length ? `<div class="dungeon-grid">${state.goals.map(dungeonCard).join("")}</div>` : `<section class="empty-card"><span class="empty-rune">◈</span><h2>No long goals yet.</h2><p>Set a goal and deadline. We'll divide it into smaller steps.</p><button class="button button-primary" data-action="add-goal">CREATE A LONG GOAL</button><button class="button button-quiet" data-action="example">LOAD EXAMPLE</button></section>`}
+function installedPresetCards(state, library) {
+  const thisWeek = weekKey(businessDayKey());
+  return (state.settings.installedPresets || []).map((installed) => {
+    const preset = library.find((entry) => entry.id === installed.id);
+    const progress = state.settings.presetProgress?.[installed.id] || {};
+    const cleared = state.log.filter((entry) => entry.type === "quest" && entry.presetId === installed.id && entry.date && weekKey(entry.date) === thisWeek);
+    const checkInDue = progress.lastCheckIn && daysBetween(progress.lastCheckIn, businessDayKey()) >= 14;
+    const nextLevel = progress.level === "beginner" ? "steady" : progress.level === "steady" ? "intense" : "";
+    return `<article class="panel installed-preset-card"><div class="preset-library-icon" aria-hidden="true">${escapeHtml(installed.icon || preset?.icon || "✦")}</div><div><h3>${escapeHtml(installed.name)}</h3><p>${cleared.length} mission${cleared.length === 1 ? "" : "s"} completed this week · ${escapeHtml(progress.level || "steady")} level</p>
+      ${checkInDue ? `<button class="button button-outline" data-action="preset-checkin" data-id="${escapeHtml(installed.id)}">TWO-WEEK CHECK-IN</button>` : ""}
+      ${progress.cleanDays >= 21 && nextLevel && preset ? `<p class="form-note">21 clean days reached. Ready to try ${escapeHtml(nextLevel)}?</p><button class="text-link" data-action="preset-next-tier" data-id="${escapeHtml(installed.id)}" data-level="${nextLevel}">Preview ${nextLevel} targets</button>` : ""}
+      </div><button class="icon-button" data-action="remove-preset" data-id="${escapeHtml(installed.id)}" aria-label="Remove ${escapeHtml(installed.name)} preset">···</button></article>`;
+  }).join("");
+}
+
+function dungeonsPage(state, experience) {
+  const installed = installedPresetCards(state, experience.presets || []);
+  return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">LONG-TERM PLAN</p><h1>Long goals<span class="title-dot">.</span></h1><p>Dungeons are flavor for a goal you work on over time.</p></div><div class="page-title-actions"><button class="button button-outline" data-action="browse-presets">BROWSE PRESETS</button><button class="button button-primary" data-action="add-goal">＋ ADD GOAL</button></div></div>
+    ${installed ? `<section class="installed-presets"><div class="section-heading"><div><p class="eyebrow">YOUR STARTER PACKS</p><h2>Preset progress</h2></div></div>${installed}</section>` : ""}
+    ${state.goals.length ? `<div class="dungeon-grid">${state.goals.map(dungeonCard).join("")}</div>` : `<section class="empty-card"><span class="empty-rune">◈</span><h2>No long goals yet.</h2><p>Set a goal and deadline. We'll divide it into smaller steps.</p><button class="button button-primary" data-action="add-goal">CREATE A LONG GOAL</button><button class="button button-quiet" data-action="browse-presets">BROWSE STARTER PACKS</button><button class="button button-quiet" data-action="example">LOAD EXAMPLE</button></section>`}
   </main>`;
 }
 
@@ -288,6 +307,7 @@ function mePage() {
 }
 
 function weeklyPlanningPage(state) {
+  const catalog = statCatalog(state);
   const thisWeek = weekKey(businessDayKey());
   const previousDate = new Date(`${thisWeek}T12:00:00`);
   previousDate.setDate(previousDate.getDate() - 7);
@@ -295,7 +315,7 @@ function weeklyPlanningPage(state) {
   const lastWeekLog = state.log.filter((item) => item.type === "quest" && item.date && weekKey(item.date) === previousWeek);
   const xp = lastWeekLog.reduce((total, item) => total + Math.max(0, Number(item.xp) || 0), 0);
   const statTotals = lastWeekLog.reduce((totals, item) => {
-    if (STAT_GUIDE[item.stat]) totals[item.stat] = (totals[item.stat] || 0) + Math.max(0, Number(item.xp) || 0);
+    if (catalog[item.stat]) totals[item.stat] = (totals[item.stat] || 0) + Math.max(0, Number(item.xp) || 0);
     return totals;
   }, {});
   const bestStat = Object.keys(statTotals).sort((a, b) => statTotals[b] - statTotals[a])[0];
@@ -307,11 +327,11 @@ function weeklyPlanningPage(state) {
   const challenge = weekCounts(state);
   const activeMissions = state.quests.filter((quest) => !quest.archived);
   const body = `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">WEEKLY RESET</p><h1>Plan your week<span class="title-dot">.</span></h1><p>Review last week, then choose a manageable focus for this one.</p></div></div>
-    <section class="panel weekly-review-summary"><p class="eyebrow">LAST WEEK</p><h2>What moved forward?</h2><div class="summary-metrics"><span><strong>${lastWeekLog.length}</strong> missions completed</span><span><strong>${xp}</strong> XP earned</span><span><strong>${bestStat ? escapeHtml(STAT_GUIDE[bestStat].label) : "—"}</strong> strongest stat</span></div>
+    <section class="panel weekly-review-summary"><p class="eyebrow">LAST WEEK</p><h2>What moved forward?</h2><div class="summary-metrics"><span><strong>${lastWeekLog.length}</strong> missions completed</span><span><strong>${xp}</strong> XP earned</span><span><strong>${bestStat ? escapeHtml(catalog[bestStat].label) : "—"}</strong> strongest stat</span></div>
       <label class="field">What went well?<textarea name="weekly-wins" rows="2" maxlength="500">${escapeHtml(priorReview.wins || "")}</textarea></label>
       <label class="field">What would you adjust?<textarea name="weekly-adjustment" rows="2" maxlength="500">${escapeHtml(priorReview.adjustment || "")}</textarea></label>
     </section>
-    <section class="panel weekly-plan-settings"><p class="eyebrow">THIS WEEK</p><h2>Choose one weekly challenge</h2><div class="challenge-options" role="group" aria-label="Weekly challenge size">${challengeOptions.map((target) => `<label><input type="radio" name="challenge-target" value="${target}" ${challengeTarget === target ? "checked" : ""}><span>${target} missions</span></label>`).join("")}</div>
+    <section class="panel weekly-plan-settings"><p class="eyebrow">THIS WEEK</p><h2>Choose one weekly challenge</h2><p>Current focus: ${escapeHtml(state.settings.bossChallenge || "Complete your weekly missions")}</p><div class="challenge-options" role="group" aria-label="Weekly challenge size">${challengeOptions.map((target) => `<label><input type="radio" name="challenge-target" value="${target}" ${challengeTarget === target ? "checked" : ""}><span>${target} missions</span></label>`).join("")}</div>
       <p class="weekly-challenge-progress">${challenge.done} of ${challenge.target} missions completed${challenge.claimed ? " · reward collected" : ""}</p>
       ${challenge.done >= challenge.target && !challenge.claimed ? `<button class="button button-outline" data-action="claim-boss" data-week="${escapeHtml(thisWeek)}">CLAIM WEEKLY REWARD</button>` : ""}
     </section>
@@ -328,7 +348,7 @@ export function render(state, storageInfo = "Checking…", experience = {}) {
   if (experience.showIntro) return `${introView(experience.introStep)}${helpButton()}`;
   if (!state.setupComplete) return `${setupWizard(state, experience.selectedLifeArea, experience.setupName, experience.selectedDifficulty)}${helpButton()}`;
   const active = activeTab();
-  const pages = { home: todayPage(state, experience), quests: questsPage(state), dungeons: dungeonsPage(state), shop: shopPage(state), me: mePage(), log: logPage(state), settings: settingsPage(state, storageInfo), review: weeklyPlanningPage(state) };
+  const pages = { home: todayPage(state, experience), quests: questsPage(state), dungeons: dungeonsPage(state, experience), shop: shopPage(state), me: mePage(), log: logPage(state), settings: settingsPage(state, storageInfo), review: weeklyPlanningPage(state) };
   const view = pages[active] || pages.home;
   return `${topbar(state)}${eveningReminder(state)}${view}${nav(pages[active] ? active : "home")}${helpButton()}`;
 }
