@@ -1,12 +1,14 @@
 import { applyPendingPenalty, applyQuestReward, businessDayKey, completeComeback, createInitialState, daysBetween, goalPlan, guessMissionStat, levelFromXp, MISSION_PRESETS, rollover, SCHEMA_VERSION, statCatalog, undoQuestReward, weekKey } from "./rules.js";
 import { loadState, saveState, STORAGE_KEY, validateImport } from "./state.js";
-import { splitGoal } from "./chunker.js";
+import { splitGoal, unitsFromDraft } from "./chunker.js";
 import { escapeHtml, render } from "./views.js";
 import {
   adaptiveAdjustment, fixPresetOverload, loadBuiltInPresets, loadCustomPresets, mergeWithoutDuplicates,
   paceFromDeadline, PRESET_STORAGE_KEY, presetOverload, removeByPresetId, saveCustomPresets, scalePreset,
   tierXp, validatePreset, validatePresetImport,
 } from "./presets.js";
+import { extractJsonObject, validateGoalSplit, validateModelList } from "./ai/contracts.js";
+import { buildPrompt } from "./ai/prompts.js";
 
 const app = document.querySelector("#app");
 const dialog = document.querySelector("#edit-dialog");
@@ -28,6 +30,19 @@ let deferredInstallPrompt = null;
 let builtInPresets = [];
 let customPresets = [];
 let presetEditorSource = null;
+let aiModels = [];
+let aiModule = null;
+let aiStatus = { status: "checking", cachedModelIds: [], crossOriginIsolated: Boolean(globalThis.crossOriginIsolated) };
+let aiDownloadController = null;
+let aiProgressTimer = null;
+let aiWorkingTimer = null;
+let aiUnloadTimer = null;
+let aiHiddenTimer = null;
+let aiActiveDraft = null;
+let smartProgressActive = false;
+let smartSplitUserCancelled = false;
+let smartSplitReturnValues = null;
+let latestAiMetrics = null;
 
 const id = () => globalThis.crypto?.randomUUID?.() || `hs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const today = () => businessDayKey();
@@ -38,11 +53,183 @@ function persist() {
   state = saveState(state);
 }
 
+function scheduleAiUnload() {
+  clearTimeout(aiUnloadTimer);
+  if (!aiModule || (dialog.open && dialog.querySelector("[data-smart-ai-active]"))) return;
+  aiUnloadTimer = setTimeout(() => {
+    aiModule.unload().catch((error) => console.warn("Smart split memory cleanup failed.", error));
+  }, 120000);
+}
+
+function stopAiOnBackground() {
+  clearTimeout(aiHiddenTimer);
+  if (!document.hidden || !aiModule) return;
+  aiHiddenTimer = setTimeout(() => {
+    aiModule.unload().catch((error) => console.warn("Smart split background cleanup failed.", error));
+  }, 30000);
+}
+
+function updateDownloadProgress({ loaded, total }) {
+  aiStatus.download = { loaded, total, label: selectedAiModel()?.label || "model" };
+  const progress = dialog.querySelector("[data-model-progress]");
+  const text = dialog.querySelector("[data-model-progress-text]");
+  if (progress) {
+    progress.max = Math.max(1, total);
+    progress.value = loaded;
+  }
+  if (text) text.textContent = `${formatBytes(loaded)} of ${formatBytes(total)}`;
+  const percent = dialog.querySelector("[data-model-percent]");
+  if (percent) percent.textContent = total > 0 ? `${Math.floor(loaded * 100 / total)}%` : "Preparing…";
+}
+
+function openModelDownloadConsent() {
+  const model = selectedAiModel();
+  if (!model) throw new Error("Choose a Smart split model first.");
+  const size = formatBytes(model.sizeBytes);
+  const body = `<section data-smart-ai-active><p>Smart split downloads <strong>${escapeHtml(model.label)}</strong> (${escapeHtml(size)}), licensed under ${escapeHtml(model.license)}.</p>
+    <p>Use Wi-Fi. Model download and loading can use battery and warm your device.</p>
+    <p>The model is stored in this browser on this device. Goal text stays local and is not sent anywhere.</p>
+    <p>Interrupted downloads resume where supported by your browser and connection. Persistent storage will be requested.</p>
+    <label class="check-field"><input type="checkbox" name="ai-consent" required> I understand and want to download this model.</label></section>`;
+  openDialog("Set up Smart split", body, "DOWNLOAD MODEL", async (data) => {
+    if (!data.get("ai-consent")) throw new Error("Confirm before downloading the model.");
+    dialog.close();
+    queueMicrotask(() => startSmartModelDownload(model).catch(showError));
+    return false;
+  }, { eyebrow: "EXPLICIT OPT-IN" });
+}
+
+function openModelDownloadProgress(model) {
+  const body = `<section data-smart-ai-active aria-live="polite">
+    <p>Downloading ${escapeHtml(model.label)}. The model is not precached with the app.</p>
+    <progress class="ai-progress" data-model-progress max="1" value="0"></progress>
+    <span data-model-percent>0%</span>
+    <p data-model-progress-text>Preparing download…</p>
+    <button class="button button-quiet" type="button" data-action="smart-model-cancel-download">CANCEL DOWNLOAD</button></section>`;
+  openDialog("Downloading local model", body, "", () => false, { eyebrow: "SMART SPLIT", hideSubmit: true });
+}
+
+async function startSmartModelDownload(model) {
+  const localAI = await getAiModule();
+  aiDownloadController = { modelId: model.id };
+  aiStatus.download = { loaded: 0, total: model.sizeBytes, label: model.label };
+  openModelDownloadProgress(model);
+  try {
+    await localAI.load(model, updateDownloadProgress);
+    aiStatus.status = "ready";
+    aiStatus.cachedModelIds = [...new Set([...(aiStatus.cachedModelIds || []), model.id])];
+    aiStatus.message = "";
+    showToast(`${model.label} is ready for offline use.`);
+  } catch (error) {
+    aiStatus.status = error.code === "LOW_STORAGE" ? "error" : "error";
+    aiStatus.message = error.code === "LOW_STORAGE"
+      ? "Not enough free browser storage. Free space, then retry."
+      : error.name === "AbortError"
+        ? "Download paused. Retry to resume where supported."
+        : error.name === "QuotaExceededError" || /quota|storage full/i.test(error.message)
+          ? "Browser storage ran out of space. Free space, then retry."
+        : /memory|out of memory|allocation/i.test(error.message)
+          ? "This device did not have enough memory to load the model."
+          : "The model download or load failed. Check your connection and retry.";
+    if (!navigator.deviceMemory && model.id !== "qwen-lite") {
+      state.settings.smartSplitModelId = "qwen-lite";
+      persist();
+      aiStatus.message += " Lite is selected for your next attempt.";
+    }
+    if (error.name === "AbortError") {
+      showToast(aiStatus.message);
+      return;
+    }
+    throw new Error(aiStatus.message);
+  } finally {
+    aiDownloadController = null;
+    delete aiStatus.download;
+    if (dialog.open) dialog.close();
+    await refreshAiStatus();
+    if (location.hash === "#settings") renderApp();
+    scheduleAiUnload();
+  }
+}
+
+async function deleteSmartModel() {
+  const model = selectedAiModel();
+  if (!model || !confirm(`Delete the downloaded ${model.label} model from this device?`)) return;
+  await (await getAiModule()).deleteModel(model);
+  aiStatus.cachedModelIds = (aiStatus.cachedModelIds || []).filter((id) => id !== model.id);
+  aiStatus.status = "ready";
+  renderApp();
+  showToast("Local model deleted. You can download it again in Settings.");
+}
+
+async function runSampleGoal() {
+  const model = selectedAiModel();
+  if (!model || !smartSplitReady()) throw new Error("Download the selected model before trying a sample.");
+  const localAI = await getAiModule();
+  const sampleDeadline = new Date(`${today()}T12:00:00`);
+  sampleDeadline.setDate(sampleDeadline.getDate() + 56);
+  const goal = {
+    title: "Prepare for a 5K run",
+    description: "Build a steady beginner running routine.",
+    deadline: `${sampleDeadline.getFullYear()}-${String(sampleDeadline.getMonth() + 1).padStart(2, "0")}-${String(sampleDeadline.getDate()).padStart(2, "0")}`,
+    hoursPerDay: 0.5,
+    level: "beginner",
+    stat: "vitality",
+  };
+  const body = `<section data-smart-ai-active aria-live="polite"><p data-ai-tokens>Tokens: 0</p><p data-ai-elapsed>Starting sample…</p><button class="button button-quiet" type="button" data-action="smart-split-cancel">CANCEL</button></section>`;
+  openDialog("Trying a sample goal", body, "", () => false, { eyebrow: "LOCAL MODEL", hideSubmit: true });
+  smartProgressActive = true;
+  const started = Date.now();
+  aiWorkingTimer = setInterval(() => {
+    const elapsed = dialog.querySelector("[data-ai-elapsed]");
+    if (elapsed) elapsed.textContent = `Elapsed: ${Math.floor((Date.now() - started) / 1000)}s`;
+  }, 1000);
+  try {
+    await generateValidatedDraft(goal);
+    const result = latestAiMetrics;
+    latestAiMetrics = null;
+    const status = localAI.status();
+    clearInterval(aiWorkingTimer);
+    aiWorkingTimer = null;
+    smartProgressActive = false;
+    dialog.close();
+    openDialog("Smart split test complete", `<p>Generated a valid sample draft in ${((result?.elapsedMs || 0) / 1000).toFixed(1)} seconds.</p>
+      <p>${result?.tokenCount || 0} tokens · ${(result?.tokensPerSecond || 0).toFixed(1)} tokens/second.</p>
+      <p>Cross-origin isolated: ${status.crossOriginIsolated ? "yes" : "no"}. Threads active: ${status.threadsActive ? "yes" : "no"}.</p>
+      <p class="form-note">The sample goal and generated text were not saved.</p>`, "DONE", () => {});
+  } catch (error) {
+    clearInterval(aiWorkingTimer);
+    aiWorkingTimer = null;
+    smartProgressActive = false;
+    if (error?.userCancelled) return;
+    dialog.close();
+    throw error;
+  } finally {
+    latestAiMetrics = null;
+    scheduleAiUnload();
+  }
+}
+
 function initInstallPrompt() {
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     deferredInstallPrompt = event;
     renderApp();
+  });
+  dialog.addEventListener("cancel", (event) => {
+    if (smartProgressActive) {
+      event.preventDefault();
+      cancelSmartSplit();
+    } else if (dialog.dataset.smartSplitReview === "true") {
+      aiActiveDraft = null;
+    }
+  });
+  dialog.addEventListener("close", () => {
+    if (!dialog.open && dialog.dataset.smartSplitReview === "true") {
+      aiActiveDraft = null;
+      dialog.innerHTML = "";
+      dialog.dataset.smartSplitReview = "";
+    }
+    scheduleAiUnload();
   });
   window.addEventListener("appinstalled", () => {
     deferredInstallPrompt = null;
@@ -72,7 +259,58 @@ function appExperience() {
     presets: presetLibrary(),
     canInstall: Boolean(deferredInstallPrompt),
     isIos: /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone,
+    smartSplit: {
+      ...aiStatus,
+      enabled: Boolean(state.settings.smartSplitEnabled),
+      models: aiModels,
+      download: aiDownloadController ? aiStatus.download : null,
+    },
   }
+}
+
+async function ensureAiModels() {
+  if (aiModels.length) return aiModels;
+  const response = await fetch(new URL("./ai/models.json", import.meta.url));
+  if (!response.ok) throw new Error("Smart split model options could not be loaded.");
+  aiModels = validateModelList(await response.json());
+  return aiModels;
+}
+
+async function getAiModule() {
+  if (!aiModule) aiModule = await import("./ai/llm.js");
+  return aiModule;
+}
+
+function selectedAiModel() {
+  return aiModels.find((model) => model.id === state.settings.smartSplitModelId) || aiModels[0] || null;
+}
+
+async function refreshAiStatus() {
+  if (!state || aiStatus.status === "checkingModels") return;
+  aiStatus = { ...aiStatus, status: "checkingModels", crossOriginIsolated: Boolean(globalThis.crossOriginIsolated) };
+  try {
+    await ensureAiModels();
+    const models = await (await getAiModule()).init();
+    aiStatus = {
+      status: "ready",
+      cachedModelIds: aiModels.filter((model) => models.some((entry) => entry.url === model.url && entry.valid))
+        .map((model) => model.id),
+      crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
+    };
+  } catch (error) {
+    aiStatus = {
+      status: /storage|backend|OPFS|supported/i.test(error.message) ? "unsupported" : "error",
+      cachedModelIds: [],
+      message: error.message,
+      crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
+    };
+  }
+  if (location.hash === "#settings") renderApp();
+}
+
+function smartSplitReady() {
+  return Boolean(state.settings.smartSplitEnabled &&
+    aiStatus.cachedModelIds?.includes(state.settings.smartSplitModelId));
 }
 
 function formatBytes(bytes) {
@@ -262,17 +500,24 @@ function toggleQuest(quest) {
 
 function openDialog(title, body, submitLabel, onSubmit, options = {}) {
   if (dialog.open) dialog.close();
-  dialog.innerHTML = `<form method="dialog" class="modal-form" id="modal-form"><div class="modal-head"><div><p class="eyebrow">${escapeHtml(options.eyebrow || "DETAILS")}</p><h2 id="dialog-title">${escapeHtml(title)}</h2></div><button class="icon-button" type="button" data-action="close-dialog" aria-label="Close dialog">×</button></div>${body}<div class="modal-actions"><button class="button button-quiet" value="cancel" type="button" data-action="close-dialog">CLOSE</button><button class="button button-primary" type="submit">${escapeHtml(submitLabel)}</button></div></form>`;
+  dialog.dataset.smartSplitReview = "";
+  dialog.innerHTML = `<form method="dialog" class="modal-form" id="modal-form"><div class="modal-head"><div><p class="eyebrow">${escapeHtml(options.eyebrow || "DETAILS")}</p><h2 id="dialog-title">${escapeHtml(title)}</h2></div><button class="icon-button" type="button" data-action="close-dialog" aria-label="Close dialog">×</button></div>${body}<div class="modal-actions"><button class="button button-quiet" value="cancel" type="button" data-action="close-dialog">CLOSE</button>${options.hideSubmit ? "" : `<button class="button button-primary" type="submit">${escapeHtml(submitLabel)}</button>`}</div></form>`;
   dialog.showModal();
   const form = dialog.querySelector("#modal-form");
   if (form.querySelector("[data-goal-preview]")) refreshGoalPreview(form);
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    if (submit) submit.disabled = true;
+    form.setAttribute("aria-busy", "true");
     try {
-      onSubmit(new FormData(form));
-      dialog.close();
+      const shouldClose = await onSubmit(new FormData(form));
+      if (shouldClose !== false && dialog.open) dialog.close();
     } catch (error) {
       showError(error);
+    } finally {
+      if (submit?.isConnected) submit.disabled = false;
+      if (form.isConnected) form.removeAttribute("aria-busy");
     }
   });
 }
@@ -505,7 +750,7 @@ function saveAsCustomPreset(preset, result, source) {
   saveCustomPresets(customPresets);
 }
 
-function applyPresetEditor(form, preset, source) {
+async function applyPresetEditor(form, preset, source) {
   const result = readPresetEditor(form, preset);
   let statKey = result.stat;
   if (statKey === "wealth" && !state.customStats.some((stat) => stat.key === "wealth")) {
@@ -524,14 +769,14 @@ function applyPresetEditor(form, preset, source) {
   const beforeQuestCount = state.quests.length;
   state.quests = mergeWithoutDuplicates(state.quests, newQuests);
   const missionsAdded = state.quests.length - beforeQuestCount;
-  const newGoals = result.goals.map((goal) => {
+  const newGoals = await Promise.all(result.goals.map(async (goal) => {
     const target = { id: id(), title: goal.title, description: goal.unit, deadline: goal.deadline,
       totalUnits: goal.totalUnits, xpPerUnit: goal.xpEach, stat: statKey,
       hoursPerDay: state.profile.hoursPerDay || 1, createdDate: today(), presetId: source.id,
       ...(goal.amount === undefined ? {} : { amount: goal.amount }) };
-    target.units = splitGoal(target);
+    target.units = (await splitGoal(target)).units;
     return target;
-  });
+  }));
   state.goals = mergeWithoutDuplicates(state.goals, newGoals);
   const newItems = result.rewards.map((reward) => ({
     id: id(), name: reward.name, cost: reward.cost, emoji: source.icon,
@@ -566,8 +811,8 @@ function openPresetEditor(preset, options = {}) {
   const source = options.source || preset;
   presetEditorSource = preset;
   const body = presetEditorBody(preset, options.level || "steady", Boolean(options.custom));
-  openDialog(options.custom ? `Edit ${preset.name}` : `Customize ${preset.name}`, body, "ADD THIS PACK", () => {
-    applyPresetEditor(dialog.querySelector("#modal-form"), preset, source);
+  openDialog(options.custom ? `Edit ${preset.name}` : `Customize ${preset.name}`, body, "ADD THIS PACK", async () => {
+    await applyPresetEditor(dialog.querySelector("#modal-form"), preset, source);
   }, { eyebrow: "MAKE IT FIT YOUR WEEK" });
   updatePresetEditorSummary(dialog.querySelector("#modal-form"));
 }
@@ -716,7 +961,7 @@ function openIntake(editing = false) {
     <label class="field">Daily time available<input type="number" name="hours" min="0.5" max="24" step="0.5" value="${Number(profile.hoursPerDay) || 1}" required></label>
     ${goalFields}
     ${editing ? "" : `<p class="form-note">Your long goal is divided into smaller weekly steps. Nothing leaves this device.</p>`}`;
-  openDialog(editing ? "Edit your profile" : "Set up your profile", body, editing ? "SAVE PROFILE" : "BEGIN", (data) => {
+  openDialog(editing ? "Edit your profile" : "Set up your profile", body, editing ? "SAVE PROFILE" : "BEGIN", async (data) => {
     const name = String(data.get("name") || "").trim();
     if (!name) throw new Error("Please enter a Hunter name.");
     state.profile = { ...profile, name, dreams: String(data.get("dreams") || "").trim(), hoursPerDay: Number(data.get("hours")) || 1 };
@@ -729,7 +974,7 @@ function openIntake(editing = false) {
         totalUnits: Math.max(1, Number(data.get("totalUnits")) || 1),
         xpPerUnit: 30, stat: safeStat(data.get("stat")), createdAt: new Date().toISOString(),
       };
-      goal.units = splitGoal(goal);
+      goal.units = (await splitGoal(goal)).units;
       state.goals.push(goal);
     }
     state.onboardingComplete = true;
@@ -858,16 +1103,23 @@ function handleMissionMenuAction(button) {
   }
 }
 
-function addGoal(existing = null) {
-  const goal = existing || { title: "", description: "", deadline: "", totalUnits: 12, xpPerUnit: 30, stat: "focus", hoursPerDay: state.profile.hoursPerDay || 1 };
-  const body = `<label class="field">Goal name<input name="title" required maxlength="80" value="${escapeHtml(goal.title)}" placeholder="e.g. Learn conversational Japanese"></label>
+function addGoal(existing = null, initial = null) {
+  const goal = existing || {
+    title: initial?.title || "", description: initial?.description || "", deadline: initial?.deadline || "",
+    totalUnits: initial?.totalUnits || 12, xpPerUnit: initial?.xpPerUnit || 30, stat: initial?.stat || "focus", level: initial?.level || "steady",
+    hoursPerDay: initial?.hoursPerDay || state.profile.hoursPerDay || 1,
+  };
+  const body = `  <label class="field">Goal name<input name="title" required maxlength="80" value="${escapeHtml(goal.title)}" placeholder="e.g. Learn conversational Japanese"></label>
     <label class="field">Why it matters<input name="description" maxlength="150" value="${escapeHtml(goal.description || "")}" placeholder="A short reminder of the bigger picture"></label>
+  <label class="field">What you count<input name="unitName" maxlength="30" value="${escapeHtml(goal.unitName || "units")}" placeholder="e.g. chapters, runs, sessions"></label>
     <div class="field-row"><label class="field">Deadline<input type="date" name="deadline" value="${escapeHtml(goal.deadline)}" required></label><label class="field">Total units<input type="number" name="totalUnits" value="${Number(goal.totalUnits) || 1}" min="1" required></label></div>
     <label class="field">Hours available per day<input name="hours" type="number" min="0.5" max="24" step="0.5" value="${Number(goal.hoursPerDay) || 1}" required></label>
     <div class="field-row"><label class="field">XP per step<input name="xp" type="number" min="1" max="1000" value="${Number(goal.xpPerUnit) || 30}" required></label><label class="field">Stat<select name="stat">${Object.entries(statCatalog(state)).map(([key, stat]) => `<option value="${key}" ${goal.stat === key ? "selected" : ""}>${stat.label}</option>`).join("")}</select></label></div>
+    ${!existing ? `<label class="field">Plan intensity<select name="level"><option value="beginner" ${goal.level === "beginner" ? "selected" : ""}>Beginner</option><option value="steady" ${goal.level !== "beginner" && goal.level !== "intense" ? "selected" : ""}>Steady</option><option value="intense" ${goal.level === "intense" ? "selected" : ""}>Intense</option></select></label>` : ""}
     <section class="goal-preview" data-goal-preview><p class="eyebrow">YOUR PLAN</p><p class="goal-preview-summary"></p></section>
+    ${!existing && smartSplitReady() ? `<button type="button" class="button button-outline smart-split-button" data-action="smart-split-suggest">SUGGEST STEPS WITH SMART SPLIT</button>` : ""}
     ${existing ? `<label class="field check-field"><input type="checkbox" name="delete"> Delete this long goal</label>` : ""}`;
-  openDialog(existing ? "Edit long goal" : "Add a long goal", body, existing ? "SAVE GOAL" : "CREATE GOAL", (data) => {
+  openDialog(existing ? "Edit long goal" : "Add a long goal", body, existing ? "SAVE GOAL" : "CREATE GOAL", async (data) => {
     if (existing && data.get("delete")) {
       snapshotForUndo();
       state.goals = state.goals.filter((entry) => entry.id !== existing.id);
@@ -883,6 +1135,7 @@ function addGoal(existing = null) {
       ...goal,
       title,
       description: String(data.get("description") || "").trim(),
+      unitName: String(data.get("unitName") || "units").trim().slice(0, 30) || "units",
       deadline,
       totalUnits: Math.max(1, Number(data.get("totalUnits")) || 1),
       hoursPerDay: Math.max(0.5, Number(data.get("hours")) || 1),
@@ -891,11 +1144,11 @@ function addGoal(existing = null) {
     };
     if (existing) {
       const priorDone = existing.units.filter((unit) => unit.done).map((unit) => unit.id);
-      edited.units = splitGoal(edited).map((unit) => ({ ...unit, done: priorDone.includes(unit.id) }));
+      edited.units = (await splitGoal(edited)).units.map((unit) => ({ ...unit, done: priorDone.includes(unit.id) }));
       Object.assign(existing, edited);
     } else {
       edited.id = id();
-      edited.units = splitGoal(edited);
+      edited.units = (await splitGoal(edited)).units;
       edited.createdAt = new Date().toISOString();
       edited.createdDate = today();
       state.goals.push(edited);
@@ -904,6 +1157,252 @@ function addGoal(existing = null) {
     renderApp();
     showToast(existing ? "Long goal updated." : "Long goal added.");
   });
+}
+
+function draftFromForm(form) {
+  const data = new FormData(form);
+  const title = String(data.get("title") || "").trim();
+  const deadline = String(data.get("deadline") || "");
+  if (!title || !deadline) throw new Error("Enter a goal name and deadline before asking Smart split.");
+  if (daysBetween(today(), deadline) < 0) throw new Error("Choose a future deadline for Smart split.");
+  return {
+    title,
+    description: String(data.get("description") || "").trim(),
+    deadline,
+    totalUnits: Math.max(1, Number(data.get("totalUnits")) || 1),
+    hoursPerDay: Math.max(0.5, Number(data.get("hours")) || 1),
+    xpPerUnit: Math.max(1, Number(data.get("xp")) || 30),
+    stat: safeStat(data.get("stat")),
+    level: String(data.get("level") || "steady"),
+  };
+}
+
+function openSmartWorking() {
+  smartProgressActive = true;
+  const body = `<section class="smart-working" data-smart-ai-active aria-live="polite">
+    <p class="form-note">Your goal is processed on this device. No progress estimate is shown because generation time varies.</p>
+    <p class="ai-working-elapsed" data-ai-elapsed>Elapsed: 0s</p><p class="ai-working-tokens" data-ai-tokens>Tokens: 0</p>
+    <button class="button button-quiet" type="button" data-action="smart-split-cancel">CANCEL</button></section>`;
+  openDialog("Smart split is working", body, "PLEASE WAIT", () => false, { eyebrow: "LOCAL MODEL" });
+  const started = Date.now();
+  aiWorkingTimer = setInterval(() => {
+    const elapsed = dialog.querySelector("[data-ai-elapsed]");
+    if (elapsed) elapsed.textContent = `Elapsed: ${Math.floor((Date.now() - started) / 1000)}s`;
+  }, 1000);
+}
+
+function closeSmartWorking() {
+  clearInterval(aiWorkingTimer);
+  aiWorkingTimer = null;
+  smartProgressActive = false;
+  if (dialog.open) dialog.close();
+}
+
+function cancelSmartSplit() {
+  smartSplitUserCancelled = true;
+  clearTimeout(aiProgressTimer);
+  aiModule?.abort("user");
+  closeSmartWorking();
+  const values = smartSplitReturnValues;
+  smartSplitReturnValues = null;
+  if (values) addGoal(null, values);
+}
+
+async function generateValidatedDraft(goal) {
+  const model = selectedAiModel();
+  if (!model || !smartSplitReady()) throw new Error("Smart split model is no longer available. Open Settings to download it again.");
+  const localAI = await getAiModule();
+  const cachedModels = await localAI.init();
+  if (!cachedModels.some((entry) => entry.url === model.url && entry.valid)) {
+    const error = new Error("The downloaded model is missing or incomplete.");
+    error.code = "MODEL_MISSING";
+    throw error;
+  }
+  await localAI.load(model, () => {});
+  const statOptions = Object.entries(statCatalog(state)).map(([statId, stat]) => ({ id: statId, label: stat.label }));
+  const promptInput = {
+    title: goal.title,
+    deadline: goal.deadline,
+    hoursPerDay: goal.hoursPerDay,
+    level: ({ beginner: "Beginner", steady: "Steady", intense: "Intense" })[goal.level] || "Steady",
+    stats: statOptions,
+    presetContext: goal.description,
+  };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const prompt = buildPrompt(promptInput, attempt > 0);
+    const generated = await localAI.generate([
+      { role: "system", content: prompt.system },
+      { role: "user", content: prompt.user },
+    ], { max_tokens: 400, statIds: statOptions.map((stat) => stat.id) }, ({ tokenCount }) => {
+      const count = dialog.querySelector("[data-ai-tokens]");
+      if (count) count.textContent = `Tokens: ${tokenCount}`;
+    });
+    latestAiMetrics = {
+      tokenCount: generated.tokenCount,
+      elapsedMs: generated.elapsedMs,
+      tokensPerSecond: generated.tokensPerSecond,
+      threadsActive: generated.threadsActive,
+    };
+    try {
+      return validateGoalSplit(extractJsonObject(generated.text), statOptions.map((stat) => stat.id));
+    } catch (error) {
+      if (attempt === 1) throw error;
+    }
+  }
+  throw new Error("Smart split could not make a valid draft.");
+}
+
+function openSmartSplitReview(goal, draft, source, failureMessage = "") {
+  aiActiveDraft = draft;
+  const stats = Object.entries(statCatalog(state)).map(([key, stat]) => ({ key, label: stat.label }));
+  const milestoneFields = draft.milestones.map((milestone, index) => `<fieldset class="ai-edit-row"><legend>Milestone ${index + 1}</legend>
+    <label class="field">Title<input name="milestone-title-${index}" maxlength="60" required value="${escapeHtml(milestone.title)}"></label>
+    <label class="field">Share %<input name="milestone-share-${index}" type="number" min="1" max="100" step="1" required value="${milestone.share_percent}"></label></fieldset>`).join("");
+  const missionFields = draft.daily_missions.map((mission, index) => `<fieldset class="ai-edit-row"><legend>Daily mission ${index + 1}</legend>
+    <label class="field">Mission<input name="mission-name-${index}" maxlength="60" required value="${escapeHtml(mission.name)}"></label>
+    <div class="field-row"><label class="field">Minutes<input name="mission-minutes-${index}" type="number" min="5" max="120" value="${mission.minutes}" required></label>
+    <label class="field">Tier<select name="mission-tier-${index}">${["easy", "medium", "hard"].map((tier) => `<option value="${tier}" ${mission.tier === tier ? "selected" : ""}>${tier}</option>`).join("")}</select></label></div>
+    <label class="field">Stat<select name="mission-stat-${index}">${stats.map((stat) => `<option value="${stat.key}" ${mission.stat === stat.key ? "selected" : ""}>${escapeHtml(stat.label)}</option>`).join("")}</select></label></fieldset>`).join("");
+  const body = `<section data-smart-review data-smart-ai-active><p class="ai-draft-badge">${source === "ai" ? "AI draft" : "Basic split"}</p>
+    ${failureMessage ? `<p class="ai-fallback-note" role="status">${escapeHtml(failureMessage)}</p>` : ""}
+    <p class="form-note">${escapeHtml(draft.summary)}</p>
+    <label class="field">Goal name<input name="goal-title" maxlength="80" required value="${escapeHtml(goal.title)}"></label>
+    <label class="field">Why it matters<input name="goal-description" maxlength="150" value="${escapeHtml(goal.description)}"></label>
+    <label class="field">What you count<input name="goal-unit-name" maxlength="30" required value="${escapeHtml(draft.unit_name)}"></label>
+    <div class="field-row"><label class="field">Deadline<input type="date" name="goal-deadline" value="${escapeHtml(goal.deadline)}" required></label>
+      <label class="field">Total units<input type="number" name="goal-total-units" min="4" max="500" value="${Math.max(4, draft.total_units)}" required></label></div>
+    <p class="form-note">The app calculates weekly pace from the deadline. XP is based on your chosen step reward.</p>
+    <h3>Milestones</h3>${milestoneFields}<h3>Daily mission suggestions</h3>${missionFields}
+    <label class="field">Weekly challenge<input name="weekly-challenge" maxlength="80" required value="${escapeHtml(draft.weekly_challenge)}"></label>
+    <p class="form-note">Nothing is saved until you accept. Review and edit every suggestion first.</p>
+    <button class="button button-quiet" type="button" data-action="smart-split-reject">REJECT DRAFT</button></section>`;
+  openDialog("Review Smart split", body, "ACCEPT DRAFT", (data) => {
+    const statIds = Object.keys(statCatalog(state));
+    const editedDraft = validateGoalSplit({
+      summary: draft.summary,
+      unit_name: String(data.get("goal-unit-name") || ""),
+      total_units: Number(data.get("goal-total-units")),
+      milestones: draft.milestones.map((_, index) => ({
+        title: String(data.get(`milestone-title-${index}`) || ""),
+        share_percent: Number(data.get(`milestone-share-${index}`)),
+      })),
+      daily_missions: draft.daily_missions.map((_, index) => ({
+        name: String(data.get(`mission-name-${index}`) || ""),
+        minutes: Number(data.get(`mission-minutes-${index}`)),
+        tier: String(data.get(`mission-tier-${index}`) || ""),
+        stat: String(data.get(`mission-stat-${index}`) || ""),
+      })),
+      weekly_challenge: String(data.get("weekly-challenge") || ""),
+    }, statIds);
+    const title = String(data.get("goal-title") || "").trim();
+    const deadline = String(data.get("goal-deadline") || "");
+    if (!title || !deadline || daysBetween(today(), deadline) < 0) throw new Error("Enter a goal name and a future deadline.");
+    const savedGoal = {
+      ...goal,
+      id: id(),
+      title,
+      description: String(data.get("goal-description") || "").trim(),
+      unitName: editedDraft.unit_name,
+      deadline,
+      totalUnits: Math.max(4, editedDraft.total_units),
+      createdAt: new Date().toISOString(),
+      createdDate: today(),
+    };
+    savedGoal.units = unitsFromDraft(savedGoal, editedDraft);
+    const missions = editedDraft.daily_missions.map((mission) => ({
+      id: id(),
+      title: mission.name,
+      description: `Suggested for ${title}`,
+      xp: tierXp(mission.tier),
+      gold: 5,
+      stat: mission.stat,
+      kind: "core",
+      minutes: mission.minutes,
+      time: "",
+      repeatDays: [],
+      archived: false,
+      skippedDate: "",
+    }));
+    state.goals.push(savedGoal);
+    for (const mission of missions) {
+      if (!state.quests.some((quest) => quest.title.toLowerCase() === mission.title.toLowerCase())) state.quests.push(mission);
+    }
+    state.settings.bossChallenge = editedDraft.weekly_challenge;
+    state.settings.smartSplitEnabled = true;
+    aiActiveDraft = null;
+    persist();
+    renderApp();
+    showToast(source === "ai" ? "Smart split accepted. Goal and mission suggestions added." : "Basic split accepted. Goal and mission suggestions added.");
+  }, { eyebrow: "CHECK BEFORE SAVING" });
+  dialog.dataset.smartSplitReview = "true";
+  dialog.querySelector('[name="goal-title"]')?.focus();
+}
+
+async function suggestGoalSteps(button) {
+  if (!smartSplitReady()) throw new Error("Smart split is not ready. Download a model in Settings first.");
+  const form = button.closest("form");
+  const goal = draftFromForm(form);
+  smartSplitReturnValues = goal;
+  smartSplitUserCancelled = false;
+  openSmartWorking();
+  let timedOut = false;
+  let localAI = null;
+  try {
+    localAI = await getAiModule();
+  } catch {
+    aiStatus.status = "error";
+  }
+  aiProgressTimer = setTimeout(() => {
+    timedOut = true;
+    localAI?.abort("timeout");
+  }, 180000);
+  let result;
+  try {
+    result = await splitGoal(goal, {
+      smartSplit: localAI ? generateValidatedDraft : async () => { throw new Error("On-device model runtime could not be loaded."); },
+      onFallback(error) {
+        aiStatus.status = "error";
+        aiStatus.message = error?.code === "LOW_STORAGE"
+          ? error.message
+          : error?.name === "AbortError" && !smartSplitUserCancelled
+            ? "Smart split timed out or was interrupted."
+            : "Smart split could not create a valid draft.";
+      },
+    });
+  } catch (error) {
+    if (smartSplitUserCancelled || error?.userCancelled) return;
+    throw error;
+  } finally {
+    clearTimeout(aiProgressTimer);
+    aiProgressTimer = null;
+  }
+  if (smartSplitUserCancelled) return;
+  clearInterval(aiWorkingTimer);
+  smartProgressActive = false;
+  smartSplitReturnValues = null;
+  if (dialog.open) dialog.close();
+  if (result.source === "ai") {
+    const localStatus = localAI.status();
+    aiStatus.threadsActive = localStatus.threadsActive;
+    aiStatus.crossOriginIsolated = localStatus.crossOriginIsolated;
+  }
+  const fallbackReason = result.error?.code === "LOW_STORAGE"
+    ? "Free storage is below 1.3× the selected model size."
+    : result.error?.code === "MODEL_MISSING"
+      ? "The model was deleted or is incomplete. Download it again in Settings."
+      : timedOut || result.error?.name === "AbortError"
+        ? "The request timed out or the model was interrupted."
+        : /memory|out of memory|allocation/i.test(result.error?.message || "")
+          ? "This device did not have enough memory for that model."
+          : /valid JSON|JSON object|mission tier|stat that/i.test(result.error?.message || "")
+            ? "The model returned an invalid draft after one retry."
+            : result.error?.message || aiStatus.message || "Check model storage and try again.";
+  const fallbackMessage = result.source === "basic"
+    ? `Smart split unavailable, used basic split. ${fallbackReason}`
+    : "";
+  openSmartSplitReview(goal, result.aiDraft, result.source, fallbackMessage);
+  if (result.source === "basic") showToast(fallbackMessage);
+  scheduleAiUnload();
 }
 
 function addShopItem(existing = null) {
@@ -932,7 +1431,7 @@ function addShopItem(existing = null) {
   });
 }
 
-function loadExample() {
+async function loadExample() {
   if (!confirm("Load example data? This replaces the current Hunter System progress.")) return;
   const fresh = createInitialState();
   fresh.profile = { name: "Aria", dreams: "Build a life with energy, focus, and room to create.", hoursPerDay: 2 };
@@ -945,7 +1444,7 @@ function loadExample() {
   deadline.setDate(deadline.getDate() + 56);
   const date = `${deadline.getFullYear()}-${String(deadline.getMonth() + 1).padStart(2, "0")}-${String(deadline.getDate()).padStart(2, "0")}`;
   const goal = { id: id(), title: "Complete a 10K", description: "Train with patience and consistency.", deadline: date, totalUnits: 16, xpPerUnit: 30, stat: "vitality" };
-  goal.units = splitGoal(goal);
+  goal.units = (await splitGoal(goal)).units;
   fresh.goals.push(goal);
   fresh.quests = [
     { id: id(), title: "Move with intention", description: "A walk, run, or strength session.", xp: 25, gold: 8, stat: "vitality", kind: "core", done: false },
@@ -1159,9 +1658,40 @@ function handleAction(button) {
     renderApp();
   } else if (action === "open-help") openHelp();
   else if (action === "stat-help") openStatHelp(button.dataset.stat);
-  else if (action === "close-dialog") dialog.close();
+  else if (action === "close-dialog") {
+    if (aiDownloadController) {
+      aiModule?.abort("user");
+      dialog.close();
+    } else if (smartProgressActive) cancelSmartSplit();
+    else {
+      aiActiveDraft = null;
+      dialog.close();
+    }
+  }
+  else if (action === "smart-split-suggest") suggestGoalSteps(button).catch(showError);
+  else if (action === "smart-split-cancel") cancelSmartSplit();
+  else if (action === "smart-split-reject") {
+    aiActiveDraft = null;
+    dialog.close();
+    showToast("Smart split draft discarded.");
+  }
+  else if (action === "smart-split-toggle") {
+    state.settings.smartSplitEnabled = !state.settings.smartSplitEnabled;
+    persist();
+    renderApp();
+    showToast(`Smart split ${state.settings.smartSplitEnabled ? "enabled" : "off"}.`);
+    if (state.settings.smartSplitEnabled || location.hash === "#settings") refreshAiStatus().catch(showError);
+  }
+  else if (action === "smart-model-download") openModelDownloadConsent();
+  else if (action === "smart-model-cancel-download") {
+    aiModule?.abort("user");
+    if (dialog.open) dialog.close();
+  }
+  else if (action === "smart-model-delete") deleteSmartModel().catch(showError);
+  else if (action === "smart-model-switch") dialog.querySelector('[name="smart-split-model"]')?.focus();
+  else if (action === "smart-model-test") runSampleGoal().catch(showError);
   else if (action === "open-intake") openIntake(true);
-  else if (action === "example") loadExample();
+  else if (action === "example") loadExample().catch(showError);
   else if (action === "add-quest") addQuest(button.dataset.kind || "core");
   else if (action === "mission-menu") {
     const quest = state.quests.find((entry) => entry.id === targetId);
@@ -1289,11 +1819,32 @@ try {
   builtInPresets = await loadBuiltInPresets();
   customPresets = loadCustomPresets();
   state = loadState();
+  await ensureAiModels();
+  if (!state.settings.smartSplitModelId) {
+    const memory = Number(navigator.deviceMemory);
+    state.settings.smartSplitModelId = Number.isFinite(memory) && memory > 0 && memory < 6
+      ? "qwen-lite"
+      : "qwen-standard";
+    persist();
+  }
   selectedDifficulty = state.settings.difficulty || "standard";
   handleRollover();
   renderApp();
   app.addEventListener("click", onAppClick);
   app.addEventListener("change", (event) => {
+    if (event.target.name === "smart-split-model") {
+      if (!aiModels.some((model) => model.id === event.target.value)) {
+        showError(new Error("Choose one of the listed Smart split models."));
+        return;
+      }
+      state.settings.smartSplitModelId = event.target.value;
+      persist();
+      if (aiModule) aiModule.unload().catch((error) => console.warn("Could not switch local model.", error));
+      aiStatus = { ...aiStatus, status: "checking", message: "", crossOriginIsolated: Boolean(globalThis.crossOriginIsolated) };
+      renderApp();
+      refreshAiStatus().catch(showError);
+      return;
+    }
     if (event.target.name === "setup-difficulty") {
       selectedDifficulty = event.target.value;
       return;
@@ -1387,8 +1938,18 @@ try {
       .sort((a, b) => Math.abs(Number(a.value) - mission.xp) - Math.abs(Number(b.value) - mission.xp))[0];
     if (difficulty) difficulty.checked = true;
   });
-  window.addEventListener("hashchange", renderApp);
+  window.addEventListener("hashchange", () => {
+    renderApp();
+    if (location.hash === "#settings") refreshAiStatus().catch(showError);
+    else scheduleAiUnload();
+  });
   document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopAiOnBackground();
+      return;
+    }
+    clearTimeout(aiHiddenTimer);
+    aiHiddenTimer = null;
     if (!document.hidden) {
       handleRollover();
       renderApp();
@@ -1414,6 +1975,7 @@ try {
   }, { once: true });
   initServiceWorker();
   initInstallPrompt();
+  if (state.settings.smartSplitEnabled || location.hash === "#settings") refreshAiStatus().catch(showError);
   setupNameDraft = state.profile.name || "";
   selectedLifeArea = state.profile.lifeArea || "career";
   offerHelpHint();

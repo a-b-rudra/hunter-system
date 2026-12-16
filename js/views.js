@@ -232,12 +232,13 @@ function dungeonCard(goal) {
   const pace = goalPace(goal);
   const percent = pace.totalUnits ? Math.min(100, Math.round(pace.completedUnits / pace.totalUnits * 100)) : 0;
   const finishDate = new Date(`${pace.finishDate}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const unitName = goal.unitName || "units";
   return `<article class="dungeon-card"><div class="dungeon-top"><span class="dungeon-glyph">◈</span><span class="dungeon-status">${pace.completedUnits >= pace.totalUnits ? "COMPLETE" : "ACTIVE GOAL"}</span><button class="icon-button" data-action="edit-goal" data-id="${escapeHtml(goal.id)}" aria-label="Edit ${escapeHtml(goal.title)}">···</button></div>
-    <h3>${escapeHtml(goal.title)}</h3><p>${escapeHtml(goal.description || "A long-term objective.")}</p><div class="dungeon-meta"><span>TARGET FINISH <b>${escapeHtml(finishDate)}</b></span><span>${pace.totalUnits} UNITS</span></div>
-    <div class="progress-track dungeon-progress"><span style="width:${percent}%"></span></div><div class="dungeon-footer"><span>${pace.completedUnits} / ${pace.totalUnits} units complete</span><span>${percent}%</span></div>
-    <div class="goal-pace"><span>${pace.weeklyTarget} units / week · ${pace.dailyTarget} / day</span><strong class="pace-${pace.status.toLowerCase().replace(" ", "-")}">${pace.status}</strong></div>
+    <h3>${escapeHtml(goal.title)}</h3><p>${escapeHtml(goal.description || "A long-term objective.")}</p><div class="dungeon-meta"><span>TARGET FINISH <b>${escapeHtml(finishDate)}</b></span><span>${pace.totalUnits} ${escapeHtml(goal.unitName || "UNITS")}</span></div>
+    <div class="progress-track dungeon-progress"><span style="width:${percent}%"></span></div><div class="dungeon-footer"><span>${pace.completedUnits} / ${pace.totalUnits} ${escapeHtml(unitName)} complete</span><span>${percent}%</span></div>
+    <div class="goal-pace"><span>${pace.weeklyTarget} ${escapeHtml(unitName)} / week · ${pace.dailyTarget} / day</span><strong class="pace-${pace.status.toLowerCase().replace(" ", "-")}">${pace.status}</strong></div>
     <p class="goal-time-budget">${Number(goal.hoursPerDay) || 1} hours available per day</p>
-    <div class="milestone-list">${units.map((unit) => `<button class="milestone ${unit.done ? "done" : ""}" data-action="toggle-unit" data-goal="${escapeHtml(goal.id)}" data-id="${escapeHtml(unit.id)}" aria-pressed="${Boolean(unit.done)}"><span>${unit.done ? "✓" : "○"}</span><span>${escapeHtml(unit.title)} · ${Number(unit.units) || 1} units</span><small>+${unit.xp} XP</small></button>`).join("")}</div></article>`;
+    <div class="milestone-list">${units.map((unit) => `<button class="milestone ${unit.done ? "done" : ""}" data-action="toggle-unit" data-goal="${escapeHtml(goal.id)}" data-id="${escapeHtml(unit.id)}" aria-pressed="${Boolean(unit.done)}"><span>${unit.done ? "✓" : "○"}</span><span>${escapeHtml(unit.title)} · ${Number(unit.units) || 1} ${escapeHtml(unitName)}</span><small>+${unit.xp} XP</small></button>`).join("")}</div></article>`;
 }
 
 function installedPresetCards(state, library) {
@@ -279,13 +280,38 @@ function logPage(state) {
   </main>`;
 }
 
-function settingsPage(state, storageInfo) {
+function settingsPage(state, storageInfo, experience = {}) {
   const backupDate = state.settings.lastBackupAt ? new Date(state.settings.lastBackupAt).toLocaleString() : "No backup yet";
+  const smart = experience.smartSplit || {};
+  const selectedModel = smart.models?.find((model) => model.id === state.settings.smartSplitModelId);
+  const modelCached = Boolean(selectedModel && smart.cachedModelIds?.includes(selectedModel.id));
+  const modelSize = selectedModel ? `${(selectedModel.sizeBytes / 1024 / 1024).toFixed(0)} MB` : "Choose a model";
+  const aiStatus = smart.status?.startsWith("checking") ? "Checking local model storage…" :
+    smart.status === "unsupported" ? "This browser does not support the required local model storage." :
+      modelCached ? "Downloaded on this device." : smart.status === "error" ? "The model could not be loaded. You can retry." : "Not downloaded.";
+  const modelOptions = (smart.models || []).map((model) =>
+    `<option value="${escapeHtml(model.id)}" ${model.id === state.settings.smartSplitModelId ? "selected" : ""}>${escapeHtml(model.label)} · ${(model.sizeBytes / 1024 / 1024).toFixed(0)} MB · ${escapeHtml(model.license)}</option>`).join("");
+  const downloadProgress = smart.download ? `<div class="ai-download-progress" aria-live="polite">
+      <label for="ai-download-progress">Downloading ${escapeHtml(smart.download.label)}</label>
+      <progress id="ai-download-progress" max="${smart.download.total || 1}" value="${smart.download.loaded || 0}"></progress>
+      <span>${(smart.download.loaded / 1024 / 1024).toFixed(1)} MB of ${(smart.download.total / 1024 / 1024).toFixed(1)} MB</span>
+      <button class="button button-quiet" data-action="smart-model-cancel">CANCEL DOWNLOAD</button></div>` : "";
   return `<main class="content page-content"><div class="page-title"><div><p class="eyebrow">YOUR SETTINGS</p><h1>Settings<span class="title-dot">.</span></h1><p>Your data stays on this device. Nothing is sent to a server.</p></div></div>
     <section class="settings-grid"><article class="panel settings-card"><p class="eyebrow">DATA & PRIVACY</p><h2>Your data, under your control.</h2><p>Hunter System stores all progress in this browser on this device. Export regularly so you can restore it later.</p>
       <div class="setting-row"><div><strong>Last backup</strong><span>${escapeHtml(backupDate)}</span></div><button class="button button-outline" data-action="export">EXPORT JSON</button></div>
       <div class="setting-row"><div><strong>Restore backup</strong><span>Import a Hunter System JSON file.</span></div><button class="button button-outline" data-action="import">IMPORT JSON</button></div>
       <div class="setting-row"><div><strong>Browser storage</strong><span>${escapeHtml(storageInfo)}</span></div><span class="local-badge">ON DEVICE</span></div>
+    </article>
+    <article class="panel settings-card smart-split-settings"><p class="eyebrow">ON-DEVICE AI</p><h2>Smart split</h2><p>Download a model once. Goals and prompts never leave this device.</p>
+      <div class="setting-row"><div><strong>Enable Smart split</strong><span>Opt in to locally generated goal steps.</span></div><button class="button button-outline" data-action="smart-split-toggle" aria-pressed="${Boolean(state.settings.smartSplitEnabled)}">${state.settings.smartSplitEnabled ? "ENABLED" : "OFF"}</button></div>
+      <label class="field">Model<select name="smart-split-model" ${smart.models?.length ? "" : "disabled"}>${modelOptions}</select></label>
+      ${selectedModel ? `<p class="form-note">${escapeHtml(selectedModel.license)} · ${modelSize}. ${escapeHtml(selectedModel.chatTemplateNote)}</p>` : ""}
+      <p class="form-note">${escapeHtml(smart.message || aiStatus)}${smart.crossOriginIsolated === false ? " This page is not cross-origin isolated; the single-thread mode will be slower." : ""}</p>
+      ${downloadProgress || `<div class="setting-row"><div><strong>Local model</strong><span>${modelCached ? `${modelSize} stored in browser OPFS.` : "Nothing downloads until you choose to start."}</span></div><button class="button button-outline" data-action="${modelCached ? "smart-model-delete" : "smart-model-download"}" ${selectedModel ? "" : "disabled"}>${modelCached ? "DELETE MODEL" : smart.status === "error" ? "RETRY DOWNLOAD" : "DOWNLOAD MODEL"}</button></div>`}
+      <div class="setting-row"><div><strong>Change model</strong><span>Select another model above, then download it.</span></div><button class="button button-outline" data-action="smart-model-switch" ${smart.models?.length ? "" : "disabled"}>SWITCH MODEL</button></div>
+      ${modelCached && state.settings.smartSplitEnabled ? `<button class="button button-outline" data-action="smart-model-test">TRY A SAMPLE GOAL</button>` : ""}
+      <p class="form-note">Large download: use Wi-Fi. Model loading can warm the device and use battery. Lite is best for low-memory phones. ${smart.crossOriginIsolated === false ? "Single-thread mode is slower." : ""}</p>
+      <p class="form-note">The model download connects to Hugging Face. Goal text is processed locally and is never uploaded.</p>
     </article>
     <article class="panel settings-card"><p class="eyebrow">HELP</p><h2>Want a quick refresher?</h2><p>Review how missions, XP, streaks, and missed days work.</p><button class="button button-outline" data-action="open-intro">REOPEN INTRO</button></article>
     <article class="panel settings-card"><p class="eyebrow">REMINDERS & FEEDBACK</p><h2>Keep a gentle routine.</h2><p>Background push reminders need a server and are not included. You can add a recurring reminder to your calendar instead.</p><div class="setting-row"><div><strong>Daily calendar reminder</strong><span>Downloads a recurring .ics event at 9:00 AM.</span></div><button class="button button-outline" data-action="reminder-ics">DOWNLOAD .ICS</button></div><div class="setting-row"><div><strong>Celebration sound</strong><span>Optional short sound when a mission is cleared.</span></div><button class="button button-outline" data-action="toggle-sound" aria-pressed="${Boolean(state.settings.soundEnabled)}">${state.settings.soundEnabled ? "SOUND ON" : "SOUND OFF"}</button></div></article>
@@ -348,7 +374,7 @@ export function render(state, storageInfo = "Checking…", experience = {}) {
   if (experience.showIntro) return `${introView(experience.introStep)}${helpButton()}`;
   if (!state.setupComplete) return `${setupWizard(state, experience.selectedLifeArea, experience.setupName, experience.selectedDifficulty)}${helpButton()}`;
   const active = activeTab();
-  const pages = { home: todayPage(state, experience), quests: questsPage(state), dungeons: dungeonsPage(state, experience), shop: shopPage(state), me: mePage(), log: logPage(state), settings: settingsPage(state, storageInfo), review: weeklyPlanningPage(state) };
+  const pages = { home: todayPage(state, experience), quests: questsPage(state), dungeons: dungeonsPage(state, experience), shop: shopPage(state), me: mePage(), log: logPage(state), settings: settingsPage(state, storageInfo, experience), review: weeklyPlanningPage(state) };
   const view = pages[active] || pages.home;
   return `${topbar(state)}${eveningReminder(state)}${view}${nav(pages[active] ? active : "home")}${helpButton()}`;
 }

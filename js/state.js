@@ -112,6 +112,9 @@ export function validateImport(text) {
           typeof preset.name === "string") ||
         !parsed.settings.presetProgress || typeof parsed.settings.presetProgress !== "object" ||
         Array.isArray(parsed.settings.presetProgress))) ||
+      (version >= 9 && (typeof parsed.settings.smartSplitEnabled !== "boolean" ||
+        !(parsed.settings.smartSplitModelId === null ||
+          ["qwen-lite", "qwen-standard", "llama-3.2-1b", "gemma-3-1b"].includes(parsed.settings.smartSplitModelId)))) ||
       (parsed.settings.lastRolledDate !== null && !validDayKey(parsed.settings.lastRolledDate)) ||
       (parsed.settings.lastActiveDate !== null && !validDayKey(parsed.settings.lastActiveDate)) ||
       (parsed.settings.lastBackupAt !== null &&

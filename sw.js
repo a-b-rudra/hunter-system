@@ -1,4 +1,4 @@
-const CACHE = "hunter-system-v1.7.1";
+const CACHE = "hunter-system-v1.8.0";
 const ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,13 @@ const ASSETS = [
   "./js/rules.js",
   "./js/chunker.js",
   "./js/presets.js",
+  "./js/ai/models.json",
+  "./js/ai/contracts.js",
+  "./js/ai/prompts.js",
+  "./js/ai/llm.js",
+  "./vendor/wllama/index.js",
+  "./vendor/wllama/wasm/wllama.wasm",
+  "./vendor/wllama/LICENCE",
   "./js/views.js",
   "./manifest.webmanifest",
   "./icons/icon.svg",
@@ -61,11 +68,30 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
-  event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((response) => {
-    if (response.ok && new URL(request.url).pathname.startsWith(new URL(self.registration.scope).pathname)) {
-      const copy = response.clone();
-      caches.open(CACHE).then((cache) => cache.put(request, copy));
+  event.respondWith(caches.match(request).then(async (cached) => {
+    let response = cached;
+    if (!response) {
+      try {
+        response = await fetch(request);
+        if (response.ok && new URL(request.url).pathname.startsWith(new URL(self.registration.scope).pathname)) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
+        }
+      } catch {
+        response = await caches.match("./index.html");
+      }
     }
-    return response;
-  }).catch(() => caches.match("./index.html"))));
+    if (request.mode !== "navigate" || !response) return response;
+    const headers = new Headers(response.headers);
+    headers.delete("Content-Length");
+    headers.delete("Content-Encoding");
+    headers.delete("Transfer-Encoding");
+    headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }));
 });

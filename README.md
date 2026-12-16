@@ -20,6 +20,16 @@ Preset additions merge into your profile; exact mission, goal, and reward name d
 
 Each added pack includes a two-week check-in. Review the proposed 10% increase or 15% reduction before applying it. After 21 logged clean days, the Goals tab suggests the next level. Weekly preset progress is shown alongside your long goals.
 
+## Smart split (optional, on-device)
+
+In **Me → Settings → Smart split**, enable the feature and explicitly download a model before using **Suggest steps** in the goal editor. The Standard Qwen2.5 1.5B model is about 1.1 GB; Lite is about 470 MB and is the safer first choice on low-memory phones. Both default Qwen models use Apache-2.0. Other listed models have their own license terms, shown before download. Use Wi-Fi: downloading and inference can use significant storage, battery, and heat. The app checks for 1.3× the model size in free browser storage and requests persistent storage.
+
+The model downloads once into browser-managed on-device storage. Goals, prompts, and generated text stay on this device. Hugging Face is contacted only to download the model; there is no analytics or goal upload. Smart split is opt-in and does not replace the basic rule-based goal splitter. Review and edit the draft before accepting it; if local inference fails, the basic split remains available.
+
+The vendored `@wllama/wllama` 4.1.0 runtime already runs inference in its own worker. This release contains its unified WASM build (the package no longer ships separate single- and multi-thread files); the library selects single- or multi-thread execution based on browser isolation. The existing service worker adds COOP/COEP headers to navigation responses so supported browsers can isolate the page. GitHub Pages cannot configure response headers itself, and some browsers or storage modes may not support the faster multi-thread mode. No CDN compatibility WASM is used; unsupported runtimes fall back to the basic splitter.
+
+Settings shows whether the local model is available, lets you switch or delete it, and can run a sample goal to report tokens/second and threading. The model is not part of the service-worker cache; use **Delete model** to remove it. See [docs/AI-BENCHMARK.md](./docs/AI-BENCHMARK.md) for the tested and unverified device matrix.
+
 ## Missed days and reminders
 
 Setup offers Gentle (no XP loss), Standard, and Hardcore. One missed day per week is protected by a rest shield. Any XP penalty is shown with a plain-language explanation and must be applied explicitly. When available, a one-time comeback mission can restore a streak. An in-app check-in appears after 9 PM when must-do missions remain incomplete.
@@ -58,6 +68,8 @@ Push changes to `main`. GitHub Actions stages and publishes the static files to 
 - `js/state.js` — versioned local persistence and backup validation
 - `js/rules.js` — progression, rollover, penalties, and migration rules
 - `js/chunker.js` — swappable, deterministic goal chunking
+- `js/ai/` — opt-in local Smart split prompts, validation, model catalog, and wllama wrapper
+- `vendor/wllama/` — pinned, locally served inference runtime and unified WASM
 - `js/presets.js` and `presets/*.json` — preset validation, local library logic, and built-in packs
 - `js/views.js` — accessible UI rendering
 - `js/main.js` — interactions, navigation, and service worker registration

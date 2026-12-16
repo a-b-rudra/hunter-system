@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 export const DAILY_PENALTY = 5;
 export const PENALTY_CAP = 50;
 export const DIFFICULTIES = ["gentle", "standard", "hardcore"];
@@ -267,6 +267,7 @@ export function migrate(input) {
     streakBeforeMissed: 0, restShieldWeeks: [], soundEnabled: false,
     installPromptDismissed: false, installed: false,
     installedPresets: [], presetProgress: {},
+    smartSplitEnabled: false, smartSplitModelId: null,
     ...(migrated.settings && typeof migrated.settings === "object" ? migrated.settings : {}),
   };
   if (!Array.isArray(migrated.settings.bossClaims)) migrated.settings.bossClaims = [];
@@ -284,6 +285,11 @@ export function migrate(input) {
   if (typeof migrated.settings.comebackPending !== "boolean") migrated.settings.comebackPending = false;
   for (const key of ["soundEnabled", "installPromptDismissed", "installed"]) {
     if (typeof migrated.settings[key] !== "boolean") migrated.settings[key] = false;
+  }
+  if (typeof migrated.settings.smartSplitEnabled !== "boolean") migrated.settings.smartSplitEnabled = false;
+  if (migrated.settings.smartSplitModelId !== null &&
+    !["qwen-lite", "qwen-standard", "llama-3.2-1b", "gemma-3-1b"].includes(migrated.settings.smartSplitModelId)) {
+    migrated.settings.smartSplitModelId = null;
   }
   migrated.settings.streakBeforeMissed = Math.max(0, Number(migrated.settings.streakBeforeMissed) || 0);
   migrated.settings.restShieldWeeks = Array.isArray(migrated.settings.restShieldWeeks)
@@ -326,7 +332,7 @@ export function createInitialState() {
     days: [],
     log: [],
     reviews: [],
-    settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastMissedCheckedDate: null, missedDaysCharged: 0, helpHintSeen: false, bossTarget: 10, bossChallenge: "Complete your weekly missions", bossClaims: [], weeklyPlan: { week: "", focusMissionIds: [] }, difficulty: "standard", pendingPenalty: null, comebackPending: false, streakBeforeMissed: 0, restShieldWeeks: [], soundEnabled: false, installPromptDismissed: false, installed: false, installedPresets: [], presetProgress: {} },
+    settings: { lastBackupAt: null, lastRolledDate: null, lastActiveDate: null, lastMissedCheckedDate: null, missedDaysCharged: 0, helpHintSeen: false, bossTarget: 10, bossChallenge: "Complete your weekly missions", bossClaims: [], weeklyPlan: { week: "", focusMissionIds: [] }, difficulty: "standard", pendingPenalty: null, comebackPending: false, streakBeforeMissed: 0, restShieldWeeks: [], soundEnabled: false, installPromptDismissed: false, installed: false, installedPresets: [], presetProgress: {}, smartSplitEnabled: false, smartSplitModelId: null },
     onboardingComplete: false,
     setupComplete: false,
     introComplete: false,

@@ -653,6 +653,12 @@ input::placeholder, textarea::placeholder { color: #9baac0; opacity: 1; }
 .modal-form .field { font-size: 14px; }
 .modal-form .field input, .modal-form .field textarea, .modal-form .field select { font-size: 15px; }
 .modal-form .form-note { font-size: 14px; }
+.ai-progress { width: 100%; min-height: 18px; accent-color: var(--cyan); }
+.ai-working-elapsed, .ai-working-tokens { color: #d7e6fb; font-size: 15px; font-variant-numeric: tabular-nums; }
+.ai-draft-badge { width: fit-content; min-height: 32px; padding: 6px 10px; border: 1px solid rgba(98, 226, 245, .4); color: var(--cyan); font-size: 14px; }
+.ai-edit-row { margin: 12px 0; padding: 12px; border: 1px solid var(--line); }
+.ai-edit-row legend { padding: 0 5px; color: #d7e6fb; font-size: 14px; }
+.ai-fallback-note { padding: 12px; border: 1px solid rgba(240, 191, 103, .4); color: #ffe0ad; font-size: 14px; line-height: 1.5; }
 @media (max-width: 500px) {
   .page-title-actions { flex-direction: column; align-items: stretch; }
   .page-title-actions .button { min-height: 44px; }

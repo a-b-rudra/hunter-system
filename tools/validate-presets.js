@@ -20,10 +20,23 @@ for (const filename of diskFiles) {
   if (!worker.includes(`"./presets/${filename}"`)) throw new Error(`${filename} is missing from the service-worker precache.`);
 }
 const workflow = readFileSync(new URL("../.github/workflows/pages.yml", import.meta.url), "utf8");
-if (!workflow.includes("cp -R css js icons fonts presets _site/")) {
+if (!workflow.includes("cp -R css js icons fonts presets vendor _site/")) {
   throw new Error("The Pages workflow must stage the built-in presets.");
 }
-if (!worker.includes('const CACHE = "hunter-system-v1.7.1"')) {
-  throw new Error("Bump the service-worker cache version for this preset release.");
+if (!worker.includes('const CACHE = "hunter-system-v1.8.0"')) {
+  throw new Error("Bump the service-worker cache version for this release.");
 }
-console.log(`Validated ${diskFiles.length} built-in preset files.`);
+for (const asset of [
+  "./js/ai/models.json",
+  "./js/ai/contracts.js",
+  "./js/ai/prompts.js",
+  "./js/ai/llm.js",
+  "./vendor/wllama/index.js",
+  "./vendor/wllama/wasm/wllama.wasm",
+]) {
+  if (!worker.includes(`"${asset}"`)) throw new Error(`${asset} is missing from the service-worker precache.`);
+}
+if (/\.gguf/i.test(worker)) {
+  throw new Error("Model weights must not be added to the service-worker precache.");
+}
+console.log(`Validated ${diskFiles.length} built-in preset files and Smart split precache.`);
