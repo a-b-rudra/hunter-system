@@ -1,0 +1,38 @@
+[
+  {
+    "id": "qwen-lite",
+    "label": "Lite · Qwen2.5 0.5B Instruct",
+    "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf?download=true",
+    "sizeBytes": 491400032,
+    "license": "Apache-2.0",
+    "contextSize": 2048,
+    "chatTemplateNote": "Uses the GGUF chat template bundled with Qwen2.5."
+  },
+  {
+    "id": "qwen-standard",
+    "label": "Standard · Qwen2.5 1.5B Instruct",
+    "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf?download=true",
+    "sizeBytes": 1117320736,
+    "license": "Apache-2.0",
+    "contextSize": 2048,
+    "chatTemplateNote": "Uses the GGUF chat template bundled with Qwen2.5."
+  },
+  {
+    "id": "llama-3.2-1b",
+    "label": "Llama 3.2 1B Instruct",
+    "url": "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf?download=true",
+    "sizeBytes": 807694464,
+    "license": "Llama 3.2 Community License",
+    "contextSize": 2048,
+    "chatTemplateNote": "Uses the Llama 3 chat template bundled with the GGUF."
+  },
+  {
+    "id": "gemma-3-1b",
+    "label": "Gemma 3 1B IT",
+    "url": "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf?download=true",
+    "sizeBytes": 806058272,
+    "license": "Gemma Terms of Use",
+    "contextSize": 2048,
+    "chatTemplateNote": "Uses Gemma's bundled instruction chat template."
+  }
+]

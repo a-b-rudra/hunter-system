@@ -135,7 +135,7 @@ test("week key uses Monday and handles a Sunday/Monday boundary", () => {
 
 test("migration upgrades a legacy document and rejects future schemas", () => {
   const state = migrate({ xp: 10 });
-  assert.equal(state.schemaVersion, 8);
+  assert.equal(state.schemaVersion, SCHEMA_VERSION);
   assert.deepEqual(state.profile, { name: "", dreams: "", hoursPerDay: 1, lifeArea: "" });
   assert.throws(() => migrate({ schemaVersion: 999 }), /newer app version/);
 });
@@ -152,7 +152,7 @@ test("schema migration preserves saved progress and skips first-run setup for ex
   saved.quests = [{ id: "saved-quest", title: "Read", xp: 20, done: true }];
   saved.goals = [{ id: "legacy-goal", title: "Finish course", deadline: "2026-06-30", totalUnits: 8, units: [], createdAt: "2026-06-01T12:00:00.000Z" }];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 8);
+  assert.equal(upgraded.schemaVersion, SCHEMA_VERSION);
   assert.equal(upgraded.setupComplete, true);
   assert.equal(upgraded.introComplete, true);
   assert.equal(upgraded.profile.lifeArea, "");
@@ -199,7 +199,7 @@ test("schema migration adds mission schedule and archive defaults without changi
   saved.schemaVersion = 3;
   saved.quests = [{ id: "saved", title: "Read", xp: 20, gold: 5, stat: "intelligence", kind: "core", done: true, time: "25:00" }];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 8);
+  assert.equal(upgraded.schemaVersion, SCHEMA_VERSION);
   assert.equal(upgraded.quests[0].done, true);
   assert.equal(upgraded.quests[0].time, "");
   assert.deepEqual(upgraded.quests[0].repeatDays, []);
@@ -218,7 +218,7 @@ test("schema migration preserves recovery settings and defaults new feedback pre
   saved.settings.streakBeforeMissed = 4;
   saved.settings.restShieldWeeks = ["2026-06-01", "invalid"];
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 8);
+  assert.equal(upgraded.schemaVersion, SCHEMA_VERSION);
   assert.equal(upgraded.xp, 65);
   assert.equal(upgraded.settings.difficulty, "hardcore");
   assert.equal(upgraded.settings.pendingPenalty.amount, 40);
@@ -239,7 +239,7 @@ test("day distance uses calendar dates rather than fixed local milliseconds", ()
 });
 
 test("import validation accepts current and migratable backups, rejects invalid JSON shapes", () => {
-  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, 8);
+  assert.equal(validateImport(JSON.stringify(createInitialState())).schemaVersion, SCHEMA_VERSION);
   assert.equal(validateImport(JSON.stringify({ xp: 10 })).xp, 10);
   assert.throws(() => validateImport('{"schemaVersion":1}'), /valid Hunter System backup/);
   assert.throws(() => validateImport("[]"), /JSON object/);
@@ -266,13 +266,14 @@ test("JSON export and import round-trip current progress and preferences", () =>
   assert.equal(restored.settings.lastBackupAt, saved.settings.lastBackupAt);
 });
 
-test("goal chunking paces total units across the weeks until deadline", () => {
+test("goal chunking paces total units across the weeks until deadline", async () => {
   const deadline = new Date();
   deadline.setDate(deadline.getDate() + 28);
   const deadlineKey = `${deadline.getFullYear()}-${String(deadline.getMonth() + 1).padStart(2, "0")}-${String(deadline.getDate()).padStart(2, "0")}`;
-  const milestones = splitGoal({
+  const result = await splitGoal({
     id: "run-10k", deadline: deadlineKey, totalUnits: 12, xpPerUnit: 30, stat: "vitality",
   });
+  const milestones = result.units;
   assert.equal(milestones.length, 4);
   assert.deepEqual(milestones.map((unit) => unit.units), [3, 3, 3, 3]);
   assert.equal(milestones[0].xp, 30);
@@ -413,7 +414,7 @@ test("schema 7 upgrade preserves profile and progress while adding preset fields
   delete saved.settings.installedPresets;
   delete saved.settings.presetProgress;
   const upgraded = migrate(saved);
-  assert.equal(upgraded.schemaVersion, 8);
+  assert.equal(upgraded.schemaVersion, SCHEMA_VERSION);
   assert.equal(upgraded.profile.name, "Aria");
   assert.equal(upgraded.xp, 215);
   assert.deepEqual(upgraded.customStats, []);
